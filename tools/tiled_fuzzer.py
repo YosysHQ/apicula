@@ -982,9 +982,11 @@ class Dsp(Kind):
     placement = 'nextpnr'
 
     def source(self, case, port, conns):
-        # the vendor reads an undriven select as GND (getASELConNetFlag
-        # @0x1f9e1da, IDE 1.9.10.03), nextpnr as a dynamic one: drive it
-        if port in ('ASEL', 'BSEL'):
+        # for MULT/PADD the vendor reads an undriven select as GND
+        # (getASELConNetFlag @0x1f9e1da, IDE 1.9.10.03, called from the
+        # setMult*/setPadd* mux setters), nextpnr as a dynamic one: drive it.
+        # Other DSP primitives are not traced and keep the default.
+        if port in ('ASEL', 'BSEL') and case.prim in ('MULT9X9', 'MULT18X18', 'PADD9', 'PADD18'):
             return 'data'
         return super().source(case, port, conns)
 

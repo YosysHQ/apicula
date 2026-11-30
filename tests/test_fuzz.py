@@ -66,7 +66,7 @@ KNOWN = [
     ('MULTALU18X18', ALL, any_params,
      'DSP: input register muxes (AIRMUX/BIRMUX, IRMATCH), RSTGEN*MUX_REGC0 rows; gowin_pack stops with '
      'KeyError CLK_BSIGN12'),
-    ('PADD9|MULTALU18X18|MULTADDALU18X18', ALL, any_params,
+    ('MULTALU18X18|MULTADDALU18X18', ALL, any_params,
      'DSP: the vendor and Apicula configure different pairs of the macro (vendor PRAD0 rows, Apicula PRAD1, '
      'AIRMUX/BIRMUX, IREG1B); the harness pins only the macro (DSP_R<row>[n][A])'),
     ('MULT12X12|MULT27X36|MULTADDALU12X12|MULTALU27X18', ALL, any_params,

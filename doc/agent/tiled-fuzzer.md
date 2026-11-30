@@ -293,9 +293,11 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
   `CLKDIV2`, `DHCEN`, `DHCENC`, `DHCE` and `DCC` may only drive HCLK loads
   (PR2060) and not dangle (PA2099), so a harness `CLKDIV` follows them;
   `DLLSTEP` needs a DLL (PR2015, PR0015) and `DQSIN` a buffer (PR0014);
-  `OSCEN` must be driven, or the vendor clears `OSCZ` power rows. DSP
-  `ASEL`/`BSEL` are driven: the vendor reads an undriven select as GND
-  (`getASELConNetFlag @0x1f9e1da`), nextpnr as a dynamic one.
+  `OSCEN` must be driven, or the vendor clears `OSCZ` power rows.
+  `ASEL`/`BSEL` of MULT9X9, MULT18X18, PADD9 and PADD18 are driven: the
+  vendor reads an undriven select as GND (`getASELConNetFlag @0x1f9e1da`,
+  called only from the MULT/PADD setters), nextpnr as a dynamic one. Other
+  DSP primitives leave them as they are.
 - **Fuse footprints:** BSRAM also uses the two tiles to its right, DSP its
   `DSP_AUX` tiles, an rPLL its `RPLLB` tiles, a GW5A PLL a bitstream slot, and
   I/O its bank tile.
