@@ -102,7 +102,8 @@ for them, differ there (`dependent()`). `node-alias` and `dff-control` are
 tested the same way, in that order, on the points left. Every other undriven
 wire is shared by both copies, so a point that depends on it is unexplained:
 a pip that `gowin_pack` drops, or a chain head that reads its carry-in
-(#541's `0x505a` head did). Two sabotage runs check this:
+(#541's `0x505a` head did). Three sabotage runs check this, the last one
+`lost-alu` (below):
 
 - unpack's RAW ALU decode with a wrong carry-out: `alu` fails hard on both
   devices. The first classifier excused it as a gap, through the chain head's
@@ -113,6 +114,11 @@ a pip that `gowin_pack` drops, or a chain head that reads its carry-in
   net, xfailed all 7; this one leaves 6 unexplained. The seventh dropped the
   only pip of its tile, so the wire reads the tile's default source on the
   chip, and unpack's empty-tile gap hides it.
+- the ALU mode of slice 1 (ALU2/3) lost, on either side: `gowin_pack` not
+  writing `MODE=ALU`, or `gowin_unpack` skipping its ALU decode. On GW1N-9C
+  `alu` (seed 6, 12 designs) both fail hard, 10 designs each, with every
+  missing ALU unexplained. The first `lost-alu` rule (no ALU cell at the bel)
+  xfailed both as #685; the kind now reads the slice's mode fuses.
 
 Classified points are dropped and the miter rerun, so a known gap in one point
 cannot hide a miscompute in another. A miscompute in a point that also depends
@@ -128,7 +134,7 @@ its `KNOWN` map:
 | `alu-i2` | an unpacked `ALU` has an `I2` port, which Yosys' `ALU` lacks | #288 |
 | `lost-iob-reg` | the gold register nextpnr packed into a pad's IOLOGIC (`IREG_TYPE`/`OREG_TYPE`/`TREG_TYPE` of its kind, on its Q or D net) has no counterpart | #668 |
 | `iobuf-elvds` | a buffer on either pad of a tile whose IOBB fuse table has a key that is `IOBUF_MIPI_LP=ENABLE` alone (every top-row I/O tile of GW1N-9C) has no twin, and the tile unpacks as one `ELVDS_<type>` on pad A | #672 |
-| `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel (GW5A-25A slices record the mode as `MODE_5A_0/1`, which unpack doesn't read) | #685 |
+| `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel, and its slice's `CLS` fuses, parsed as unpack parses them, have `MODE_5A_<k%2>=ALU` and not `MODE=ALU` (the GW5A encoding, which unpack doesn't read). A missing ALU whose slice has no such fuse is unexplained | #685 |
 | `node-alias` | the point's gate value depends on a `` `define `` alias a cell port names without the backtick | #685 |
 | `dff-control` | the point's gate value depends on a DFF control wire no pip drives | #685 |
 | `unbonded-pad` | the unpacked netlist has an output buffer on a pad the package doesn't bond (GW5A-25A's IOB65B, set in every bitstream, the IDE's too) | #685 |
@@ -256,7 +262,10 @@ Known issues also hide bugs behind them until they are fixed:
 - on GW5A-25A, #685: a point whose cone holds an undecoded ALU is excused
   whole (`lost-alu`), and a free IOBB pad frees everything it feeds
   (`node-alias`), so a LUT inverted there goes unseen (the sabotage run
-  above); an output buffer on any unbonded pad is excused (`unbonded-pad`).
+  above);
+- `unbonded-pad` excuses an output buffer on any unbonded pad, on any device,
+  so it also hides stray `gowin_pack` fuses that make one there. Such a pad has
+  no pin, so they have no effect on hardware.
 
 ## Follow-ups
 
@@ -267,5 +276,9 @@ Known issues also hide bugs behind them until they are fixed:
 - #668: IOLOGIC register fuses in `gowin_pack`.
 - #685: the four gowin_unpack gaps above, which keep every GW5A-25A design
   from proving; each fix drops its kind from the xfail reasons.
+- `node-alias` frees both an alias and its root wire. It could free an alias
+  only if no cell drives it, and a root only if a cell output drives one of its
+  aliases. No run has shown it excusing too much; this is a theoretical
+  tightening.
 - `equiv_simple` plus per-point SAT for kit-sized designs.
 - Run the checker on the examples and drop the sanity step.

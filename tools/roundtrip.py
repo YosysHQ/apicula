@@ -49,7 +49,7 @@ sys.path[:0] = [REPO, TOOLS]
 import primitive_strategies as ps  # noqa: E402
 import tiled_fuzzer as tf  # noqa: E402
 from gowin_primitives import tool  # noqa: E402
-from apycula import attrids, bslib, chipdb  # noqa: E402
+from apycula import attrids, bslib, chipdb, gowin_unpack  # noqa: E402
 
 GROUPS = ('logic', 'alu', 'ff', 'ioreg')
 # nextpnr packs each only into its own buffer (pack_io.cc): IBUF, OBUF, IOBUF
@@ -315,16 +315,17 @@ class Cut:
     `points` describes each cut for the report, `problems` lists (kind, text)
     of what could not be paired, `lost` maps the Q ports of gold registers
     the bitstream has no register for to their kind, and `lost_alus` holds the
-    gold ALUs with no ALU at their bel in the unpacked netlist."""
+    gold ALUs that gowin_unpack cannot decode from their slice (alus()).
+    `tiles` is the bitstream's tile bitmap."""
 
-    def __init__(self, device, gold, gate, pnr):
+    def __init__(self, device, gold, gate, pnr, tiles):
         self.device, self.gold, self.gate = device, gold['cells'], gate['cells']
         self.gate_nets = gate['netnames']
         self.points, self.problems, self.lost = {}, [], {}
         self.fresh = max(b for m in (gold, gate) for c in m['cells'].values()
                          for bits in c['connections'].values() for b in bits if isinstance(b, int))
         self.ports = {'gold': {}, 'gate': {}}
-        self.alus(pnr)
+        self.alus(pnr, tiles)
         self.registers(pnr)
         self.buffers(pnr)
         for name in self.ports['gate'].keys() - self.ports['gold'].keys():
@@ -354,22 +355,33 @@ class Cut:
     def problem(self, kind, text):
         self.problems.append((kind, text))
 
-    def alus(self, pnr):
-        """Gold ALUs with no ALU decoded at their bel: neither an ALU cell nor
-        a RAW ALU's P and G LUTs (gowin_unpack's ALU names). gowin_unpack
-        decodes none on GW5A-25A, whose slices record the mode as MODE_5A_0/1."""
+    def alus(self, pnr, tiles):
+        """Gold ALUs with no ALU decoded at their bel (neither an ALU cell nor
+        a RAW ALU's P and G LUTs, gowin_unpack's ALU names) whose slice records
+        the mode only as MODE_5A_<k%2>=ALU, which gowin_unpack does not read
+        (#685): the GW5A slice encoding. Any other missing ALU is unexplained."""
         self.lost_alus = {}
+        db = _db(self.device)
+        alu = attrids.cls_attrvals['ALU']
         for name, c in pnr['cells'].items():
             m = re.fullmatch(r'X(\d+)Y(\d+)/ALU(\d)', c['attributes'].get('NEXTPNR_BEL', ''))
-            if m and self.gold.get(name, {}).get('type') == 'ALU':
-                x, y, k = map(int, m.groups())
-                alu = f'R{y + 1}C{x + 1}_ALU_{k}'
-                if alu not in self.gate and f'{alu}_P' not in self.gate:
-                    self.lost_alus[name] = m[0]
+            if not m or self.gold.get(name, {}).get('type') != 'ALU':
+                continue
+            x, y, k = map(int, m.groups())
+            cell = f'R{y + 1}C{x + 1}_ALU_{k}'
+            if cell in self.gate or f'{cell}_P' in self.gate:
+                continue
+            # the slice attributes as gowin_unpack parses them
+            attrs = gowin_unpack.parse_attrvals(tiles[y, x], db.rev_logicinfo('SLICE'),
+                                                db.shortval[db[y, x].ttyp][f'CLS{k // 2}'], attrids.cls_attrids, 'CLS')
+            if attrs.get(f'MODE_5A_{k % 2}') == alu and attrs.get('MODE') != alu:
+                self.lost_alus[name] = m[0]
+            else:
+                self.problem(None, f'{name} (ALU): placed at {m[0]}, no ALU there in the unpacked netlist')
         if self.lost_alus:
             name, bel = next(iter(self.lost_alus.items()))
             self.problem('lost-alu', f'{len(self.lost_alus)} ALUs have no ALU at their bel in the unpacked '
-                                     f'netlist, as {name} at {bel}')
+                                     f'netlist and only MODE_5A=ALU in their slice, as {name} at {bel}')
 
     def registers(self, pnr):
         gold, gate = self.gold, self.gate
@@ -593,7 +605,7 @@ def cone(module, port):
     return ins, undriven, cells
 
 
-def gaps(device, workdir, module):
+def gaps(device, workdir, module, tiles):
     """The undriven bits of the unpacked `module`: bit -> (class or None, a
     name of it), the classes those of GAP_KIND. Only the net's roots count,
     its wires that no decoded pip drives: a net whose source pip is lost but
@@ -617,16 +629,13 @@ def gaps(device, workdir, module):
     # an alias is a net of the module only if a cell port names it without the backtick
     aliases = {a: root for a, root in DEFINE.findall(text) if a in module['netnames']}
     alias_wires = aliases.keys() | set(aliases.values())
-    names, db, tiles, res = nets(module), _db(device), None, {}
+    names, db, res = nets(module), _db(device), {}
     for b in sorted(b for b in used - driven if isinstance(b, int)):
         wires = sorted((m for m in map(TILE_WIRE.fullmatch, names[b] - pip_dests) if m), key=lambda m: m[0])
         found = [(cls, m[0]) for m in wires for cls, wire in NAMED_GAPS.items() if wire.fullmatch(m[3])]
         found = found or [('node alias', m[0]) for m in wires if m[0] in alias_wires]
         found = found or [('DFF control', m[0]) for m in wires if dead_control(db, m)]
         if not found and wires:
-            if tiles is None:
-                bitmap = bslib.read_bitstream(os.path.join(workdir, 'top.fs'))[0]
-                tiles = chipdb.tile_bitmap(db, bitmap, empty=True)
             found = [(cls, m[0]) for m in wires for cls in [undecoded(db, tiles, m[0])] if cls]
         res[b] = (found or [(None, wires[0][0] if wires else min(names[b], default=f'${b}'))])[0]
     return res
@@ -694,7 +703,8 @@ def dependent(workdir, points, undriven, free):
 def classify(cut, gold, gate, point, dependent, undriven):
     """Why a cut point differs, with the evidence: 'lost-iob-reg' (the gold
     side reads a register nextpnr packed into I/O logic), 'lost-alu' (the
-    gold side has an ALU that gowin_unpack did not decode), a GAP_KIND kind
+    gold side has an ALU that gowin_unpack cannot decode from its slice's
+    MODE_5A fuses, alus()), a GAP_KIND kind
     from `dependent` (the unpacked side depends on undriven nets of its
     classes), or None."""
     ins, _, cells = cone(gold, point)
@@ -716,7 +726,9 @@ def check(device, workdir, mutate=None):
     Each point and problem has a 'kind'; None means unexplained."""
     load = lambda n: json.load(open(os.path.join(workdir, n)))['modules']['top']
     gold, gate = load('synth.json'), load('gate.json')
-    cut = Cut(device, gold, gate, load('pnr.json'))
+    bitmap = bslib.read_bitstream(os.path.join(workdir, 'top.fs'))[0]
+    tiles = chipdb.tile_bitmap(_db(device), bitmap, empty=True)
+    cut = Cut(device, gold, gate, load('pnr.json'), tiles)
     luts = sorted(n for n, c in gate['cells'].items() if re.fullmatch(r'LUT[1-4]', c['type']))
     res = {'problems': [{'kind': k, 'text': t} for k, t in cut.problems], 'points': [], 'luts': len(luts)}
     # #288: gowin_unpack gives ALU an I2 port, which Yosys' ALU does not have.
@@ -745,7 +757,7 @@ def check(device, workdir, mutate=None):
             break
         inputs = diff.pop('in')
         if undriven is None:
-            undriven = gaps(device, workdir, gate)
+            undriven = gaps(device, workdir, gate, tiles)
         # each point gets the first kind, in GAP_KIND's order, whose gaps it depends on
         dep = {}
         for kind in dict.fromkeys(GAP_KIND.values()):
