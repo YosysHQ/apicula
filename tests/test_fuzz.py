@@ -71,7 +71,9 @@ KNOWN = [
      'HCLK TO_IHCLK rows'),
     ('IOB_IREG|IOB_OREG|IOB_IOREG', 'GW5A', any_params,
      '#687: with a flip-flop packed into I/O logic, the IOB PULLMODE, SLEWRATE, IOB_UNKNOWN67 (INCKSELMUX) and '
-     'input IO_TYPE/HYSTERESIS/PADDI rows differ on its pad and on the harness inputs; the IOLOGIC rows match'),
+     'input IO_TYPE/HYSTERESIS/PADDI rows differ on its pad and on the harness inputs (as in the GW5A IO_BANK '
+     'entry), and cases near the top-left bank also differ in undecoded corner-tile R1C1 bits, unchanged by the '
+     '#668 fix; the IOLOGIC rows match on GW5A-25A'),
     ('IODELAY', ALL, any_params,
      'IODELAY unpacks to no cell; on GW5A-25A (placed since nextpnr#1923) it lacks the INDEL/IDEL rows and sets '
      'LSR mux rows the vendor leaves off'),

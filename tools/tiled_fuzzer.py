@@ -1244,12 +1244,18 @@ class IobReg(Kind):
     def wire(self, d, name, case, site, conns, sources):
         params = dict(case.params)
         typ = params.pop('TYPE', d.spec[case.prim]['params']['TYPE']['default'])
+        drive = {'CE': params.pop('CE', 'SIG'), 'LSR': params.pop('LSR', 'SIG')}
+        if 'VCC' in drive.values() and 'vcc' not in d.mod.wires:
+            d.mod.wires.add('vcc')
+            d.inst('VCC', 'harness_vcc', {'V': 'vcc'})
         pad = f'{name}_pad'
         d.cst.ports[pad] = site[3]
         d.cst.attrs[pad] = {'IO_TYPE': ps.IOL_IO_TYPE}
-        # clock and control inputs, each from its own pin; D and Q below
+        # the clock, and CE and set/reset each from its own pin or a constant;
+        # D and Q below
         src = iter(sources)
-        ctrl = {port: 'clk' if port == 'CLK' else next(src)
+        const = {'GND': 'gnd', 'VCC': 'vcc'}
+        ctrl = {port: 'clk' if port == 'CLK' else const.get(drive['CE' if port == 'CE' else 'LSR']) or next(src)
                 for port, (direction, _) in d.spec[typ]['ports'].items()
                 if direction == 'input' and port != 'D'}
         d_in, q = f'{name}_d', f'{name}_q'

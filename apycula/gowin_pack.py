@@ -2402,13 +2402,18 @@ class Device:
         after fusegenMem::setBeforeGW5ATIolAttrInIologic @0x3086ef6 and its GW5A
         siblings @0x3084010, @0x3084522 (IDE 1.9.10.03), which all call the same
         helpers. The input and output registers live in separate cells; each also
-        emits the defaults for the side it doesn't own, which no fuse is keyed on.
+        emits the defaults for the side it doesn't own. No positive fuse row is
+        keyed on a default; the only rows on one are the negated !LSRIMUX_0 and
+        !LSROMUX_0, which only the owning cell sets, when it clears its side's
+        default as the vendor does. So the union of the two cells' fuses is the
+        vendor's.
         """
         if 'HAS_REG' not in cell.attrs:
             return []
         if 'TREG_TYPE' in cell.attrs:
             raise Exception(f"{cell.name}: an output enable register in the I/O logic is not supported")
-        # fusegenMem::initIolAttr @0x308d1fe
+        # fusegenMem::initIolAttr @0x308d1fe: 5 of its 11 defaults; GSR, CEMUX_CE,
+        # CLKMUX_CLK, LSRMUX_LSR, UPDATE and TSHX have no row at their default
         attrs = {'CLKIMUX_1': '1', 'CLKOMUX_1': '1', 'LSRIMUX_0': '0', 'LSROMUX_0': '0', 'TSMUX_1': '1'}
 
         def source(port):
@@ -2419,6 +2424,7 @@ class Device:
                 return 'GND'
             if self.pnr.is_vcc_net(bits[0]):
                 return 'VCC'
+            # no inverted source (getPinSrcType 3, *MUX_CE/LSR=INV): nextpnr never marks pins inverted
             return 'SIG'
 
         for reg, side, mode in (('IREG', 'I', 'IREG_INREGMODE'), ('OREG', 'O', 'OREG_OUTREGMODE')):
@@ -2428,6 +2434,7 @@ class Device:
             # fusegenMem::setIolRegSet @0x308f86c, getRegAttrByType @0x308ef54
             attrs[mode] = 'FF'
             attrs[f'CLK{side}MUX_CLK'] = 'INV' if typ.startswith('DFFN') else 'SIG'
+            # DFF[N][S|R|P|C][E]: the set/reset letter, or F for a plain DFF/DFFN
             kind = typ.removesuffix('E')[-1]
             attrs[f'{reg}_REGSET'] = 'SET' if kind in 'PS' else 'RESET'
             if kind in 'RS':
@@ -2442,9 +2449,10 @@ class Device:
                 attrs[f'CE{side}MUX_1'] = '0' if ce == 'GND' else '1'
             # fusegenMem::setIolClkmux @0x308da72
             if source('CLK') != 'SIG':
-                raise Exception(f"{cell.name}: an I/O logic register needs a clock signal")
+                raise Exception(f"{cell.name}: an I/O logic register with a constant clock is not supported; "
+                                "keep it out of the I/O logic with (* NOIOBFF *) on its I/O buffer or without *_in_iob")
             del attrs[f'CLK{side}MUX_1']
-            attrs[f'CLK{side}MUX'] = 'ENABLE'
+            attrs[f'CLK{side}MUX'] = 'ENABLE'  # its OUTCLK=ENABLE is left out: no OUTCLK row exists
             # fusegenMem::setIolLsrmux @0x308e660
             lsr = next((source(p) for p in ('SET', 'RESET', 'PRESET', 'CLEAR') if p in cell.connections), None)
             if lsr in ('VCC', 'SIG'):
