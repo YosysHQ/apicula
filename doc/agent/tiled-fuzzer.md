@@ -24,10 +24,11 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   - one `IO_TYPE` per bank, where the vendor allows any standards of one
     voltage (SSTL18 with HSTL18, SSTL33 with LVCMOS33), and inputs of another
     voltage (`IO_BANK` cases);
-  - an output without `DRIVE` on GW1N-9C: `gowin_pack` drives 8, the vendor
-    the `IO_TYPE`'s default drive from the device `.ini`
-    (`getDefaultDriveBaseOnIoType @0x1b8d888`, inferred), so the
-    `DRIVE,OPENDRAIN` rows differ (`IO_BANK` cases);
+  - an output without `DRIVE` or `IO_TYPE` on GW1N-9C: `gowin_pack` drives 8,
+    the vendor the default `IO_TYPE`'s default drive
+    (`NETLIST::Iobuf::initialPioAttribute @0x1c32ea8`, read from code; the
+    per-device values are inferred), so the `DRIVE,OPENDRAIN` rows differ
+    (`IO_BANK` cases);
   - attribute values the vendor calls illegal for the buffer's `IO_TYPE`
     (CT1108: `DRIVE`, `OPEN_DRAIN`, `HYSTERESIS`, `PULL_MODE`, `BANK_VCCIO`)
     are packed rather than rejected (status `accepted`);
@@ -511,14 +512,13 @@ inferred.
   LVCMOS33 + SSTL33_I + PCI33 in one bank, an LVCMOS33 output with an LVCMOS18
   input, and an LVDS25 output with LVCMOS33 and LVCMOS25 inputs.
 - `IO_BANK` has KNOWN entries of its own: explicit `IO_TYPE`s that differ (one
-  `IO_TYPE` per bank), an output without `DRIVE` on GW1N, and any attribute
-  besides `IO_TYPE` (the attribute rows and the untraced CT1108 legality
-  table). Buffers that share one explicit `IO_TYPE` and set nothing else must
+  `IO_TYPE` per bank), an output without `DRIVE` or `IO_TYPE` on GW1N, and
+  any attribute besides `IO_TYPE` (the attribute rows and the untraced CT1108
+  legality table). Buffers that share one explicit `IO_TYPE` and set nothing else must
   pass on GW1N and GW2A: an `OBUF`, `IBUF` and `IOBUF`, all LVCMOS33, replay
   `ok` on GW1N-9C and GW2A-18C. On GW5A-25A the same case, two LVCMOS33
   `IBUF`s and two `IBUF`s without `IO_TYPE` replay `ok` on pins G10, L8 and
-  J7 with the #433 fix (master's input-only bank row and `LVDS_OUT` rows are gone),
-  but at other sites the outputs' IOB `PULLMODE`/`SLEWRATE`/`IOB_UNKNOWN67`
+  J7, but at other sites the outputs' IOB `PULLMODE`/`SLEWRATE`/`IOB_UNKNOWN67`
   rows and the inputs' `HYSTERESIS` rows still differ. So `IO_BANK` keeps an
   `any_params` entry on GW5A.
 - `Sites.iobank` needs a bank with no harness pin and three free pins; on

@@ -1731,7 +1731,9 @@ class Device:
     def get_input_bank_vccio(self) -> str:
         """ BANK_VCCIO of a bank with only inputs """
         # LVCMOS inputs don't set their bank's VCCIO (setBankVccIo @0x1efaf44, IDE 1.9.10.03);
-        # the unset bank's rows were measured as 1.2 on GW1N-9C and GW2A-18C
+        # the unset bank's rows were measured as 1.2 on GW1N-9C and GW2A-18C. setBankVccIo
+        # does set it for SSTL/HSTL inputs; this still gives every input-only bank 1.2, as
+        # gowin_pack did before #433.
         return "1.2"
 
     def get_default_elvds_io_type(self) -> str:

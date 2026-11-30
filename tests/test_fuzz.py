@@ -54,9 +54,11 @@ KNOWN = [
      'the vendor allows any standard of one voltage'),
     ('IO_BANK', ALL, lambda p: len({a['IO_TYPE'] for _, a in bank_buffers(p) if 'IO_TYPE' in a}) > 1,
      'one IO_TYPE per bank: gowin_pack stops with "IO_TYPE conflict" on standards the vendor accepts together'),
-    ('IO_BANK', 'GW1N', lambda p: any(prim != 'IBUF' and 'DRIVE' not in a for prim, a in bank_buffers(p)),
-     'an output without DRIVE: gowin_pack drives 8, the vendor the IO_TYPE\'s default drive from the device .ini '
-     '(getDefaultDriveBaseOnIoType @0x1b8d888, inferred); the DRIVE/OPENDRAIN rows differ on GW1N-9C'),
+    ('IO_BANK', 'GW1N',
+     lambda p: any(prim != 'IBUF' and not {'DRIVE', 'IO_TYPE'} & set(a) for prim, a in bank_buffers(p)),
+     'an output without DRIVE or IO_TYPE: gowin_pack drives 8, the vendor the default IO_TYPE\'s default drive '
+     '(initialPioAttribute @0x1c32ea8, read from code; the per-device values are inferred); the DRIVE/OPENDRAIN '
+     'rows differ on GW1N-9C'),
     ('IO_BANK', ALL, lambda p: any(set(a) - {'IO_TYPE'} for _, a in bank_buffers(p)), IO_ATTRS),
     ('IO_BANK', 'GW5A', any_params,
      'GW5A I/O: outputs differ in the IOB PULLMODE, SLEWRATE and IOB_UNKNOWN67 rows, inputs in the HYSTERESIS '
@@ -164,6 +166,8 @@ PINNED = [
     # the reporter's working variant: the vendor's default IO_TYPE is LVCMOS18, which fits 1.8
     ('GW2A-18C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['IOL47A'], '#433', 'ok'),
     ('GW1N-9C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['26'], '#433', 'ok'),
+    # the default IO_TYPE is LVCMOS33 on GW5A; at G10 the IOB rows agree (elsewhere SLEWRATE may differ)
+    ('GW5A-25A', 'OBUF', {}, ['G10'], '#433', 'ok'),
     # buffers that share one explicit IO_TYPE and set nothing else must pass; the draw seldom gives them
     ('GW1N-9C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),
     ('GW2A-18C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),
