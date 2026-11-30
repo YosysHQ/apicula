@@ -27,6 +27,8 @@ checked against data, or inferred. Correct them when they turn out to be wrong.
   primitive configurations, and what the comparison has to allow for.
 - [hil-carry.md](hil-carry.md): a HIL self-check of carry chains by CRT
   arithmetic, with no loopback wiring.
+- [hil-io.md](hil-io.md): HIL self-checks of pads read back by their own I/O
+  logic, with no loopback wiring (input register, read-back, pulls, DDR, SER4).
 - [hand-written-tables.md](hand-written-tables.md): which Apicula tables have a
   vendor source, and what each `logicinfo` table is for.
 
