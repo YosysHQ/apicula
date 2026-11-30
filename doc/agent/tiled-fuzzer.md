@@ -22,14 +22,28 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
 **`gowin_pack`**
 - **I/O:**
   - one `IO_TYPE` per bank, where the vendor allows any standards of one
-    voltage (SSTL18 with HSTL18, SSTL33 with LVCMOS33);
+    voltage (SSTL18 with HSTL18, SSTL33 with LVCMOS33), and inputs of another
+    voltage (`IO_BANK` cases);
+  - an output without `IO_TYPE` gets LVCMOS12 in `gowin_pack` (#433)
+    (`Device.get_default_io_type`; only `GW5AST_138C` overrides it, with
+    LVCMOS33), LVCMOS18 in the vendor on GW1N/GW2A and LVCMOS33 on GW5A-25A
+    (its `top.io.cst`), so bank and `DRIVE` rows differ, and on GW5A-25A
+    gowin_pack stops with "Default IO_TYPE (LVCMOS12) and BANK_VCCIO
+    conflict" on a `BANK_VCCIO=3.3` the vendor accepts;
+  - attribute values the vendor calls illegal for the buffer's `IO_TYPE`
+    (CT1108: `DRIVE`, `OPEN_DRAIN`, `HYSTERESIS`, `PULL_MODE`, `BANK_VCCIO`)
+    are packed rather than rejected (status `accepted`);
   - unused-I/O `BANK_VCCIO` fuses, and bank-tile `IO_TYPE=…,IO_BANK` /
     `BLVDS…` rows;
   - `DRIVE,OPENDRAIN`, `ODMUX`, `PULLMODE`;
   - GW5A output `ODMUX`/`DRIVE` rows (check `fuse_cell_offset` first).
 - **I/O logic:** `ODDR` `OUTMODE`; GW5A-25A `FCLKSEL*` and a standalone
   `IODELAY` without its `INDEL`/`IDEL_*` rows and with LSR mux rows the vendor
-  leaves off. Fixed: on GW5 the B-site
+  leaves off. A flip-flop packed into I/O logic (`IOB_IREG`/`IOB_OREG`/
+  `IOB_IOREG`, #668) lacks the `CLKIMUX`/`CLKOMUX`, `SRMODE`, CE mux,
+  `OUTMODE=OREG` and register mode rows (on GW5A-25A also `IREG_REGSET`/
+  `OREG_REGSET` and IOB rows), and sets LSR mux rows the vendor leaves off.
+  Fixed: on GW5 the B-site
   cells are in the IOBB `fuse_cell_offset` tile (see `gw5-devices.md`). Fixed:
   on GW5 the LSR mux
   (`LSRIMUX_0`/`LSROMUX_0`) follows the reset net, off for GND or no reset port
@@ -63,7 +77,16 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
     `IRMATCH`/`PRAD` rows on every run, but the same case and 9 others pass
     in a seed-2 run with ALU54D and DCS alone, so the trigger is not in the
     parameters (inferred: the site or the other cases of the design). On
-    GW2A-18C `ALU54D` matches: 4 distinct cases in CI and 10 at seed 2;
+    GW2A-18C `ALU54D` matches: 4 distinct cases in CI and 10 at seed 2. With
+    the IOB register cases added, CI's draw (seed 7) puts an `ALU54D` in the
+    same DSP block as a `MULT18X18`, and both get the same nine differing
+    `DSP1` `AIRMUX`/`BIRMUX`/`IRMATCH` bits, attributed to both by tile
+    (inferred: the `MULT18X18`'s); the same `ALU54D` case passes on GW1N-9C
+    in that run;
+  - `MULTALU36X18` on GW2A-18C: CI's draw (seed 7) puts one in DSP block
+    (18, 37) with a `PADD18`, and it gets the `PADD18`'s `PRAD_MUXA1`,
+    `PRAD_FBB1` and `IRMATCH` rows, attributed by tile (inferred: the
+    `PADD18`'s); the same case passes in another block of the same run;
   - GW5A `MULT27X36` `MULT_RESET_MODE`, `CASO`, CE muxes;
   - GW5A `MULTALU27X18` `PRELOAD_BIT`/`DYN_P_ADDSUB`;
   - GW5A `MULTADDALU12X12`/`MULTALU27X18` with `ACC_SEL` or `C_SEL` omitted: the
@@ -138,8 +161,8 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   the harness takes bank 1. nextpnr rejects `MIPI_IBUF*` anyway.
 - SiP-locked banks (GW1N-9C, GW1NS-4) get no I/O cases: the vendor moved
   outputs constrained there to other pins (CT1136, #622).
-- I/O attributes beyond IO_TYPE, PULL_MODE, HYSTERESIS, DRIVE, SLEW_RATE,
-  OPEN_DRAIN and DIFF_RESISTOR.
+- I/O attributes beyond IO_TYPE, BANK_VCCIO, PULL_MODE, HYSTERESIS, DRIVE,
+  SLEW_RATE, OPEN_DRAIN and DIFF_RESISTOR.
 
 ## Pipeline
 
@@ -217,7 +240,8 @@ design, to confirm a failure in isolation.
   Bit-vector parameters must be written in the radix of their default in
   `primitive.xml`: LUT3 INIT `8'b10010101` and DFF INIT `1'h1` are both rejected
   with PA1002 (invalid parameter value), while `8'h95` and `1'b1` are accepted.
-  `PA1002` and `CT1094` mark a case invalid rather than a mismatch.
+  `CT1094` marks a case invalid rather than a mismatch; `PA1002` is a
+  rejection (see "Reject agreement").
 - **`codegen.Pnr.read_err_log` recorded nothing** until this branch. It kept only
   lines starting with `Warning` or `Error`, while 1.9.10.03 writes `WARN` and
   `ERROR`.
@@ -306,6 +330,28 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
   MUX2 cells `gowin_unpack` writes (each tile's OF3 feeds two `MUX2_LUT8`s).
 - **ROM16** becomes a LUT in nextpnr. **INV** becomes a LUT in nextpnr and is
   removed by the vendor.
+- **IOB registers** (`IOB_IREG`, `IOB_OREG`, `IOB_IOREG`) are pseudo-primitives:
+  a flip-flop of any `DFFS` type the device has, fed by an `IBUF`, driving an
+  `OBUF`, or one of each on an `IOBUF`. A design with them runs the vendor
+  with `-ireg_in_iob 1`, `-oreg_in_iob 1` or `-ioreg_in_iob 1` (`pnr.opt`) and
+  nextpnr with the matching `--vopt`. Both tools pack each such flip-flop into
+  the pad's I/O logic and no other case's (measured on GW1N-9C, GW2A-18C and
+  GW5A-25A), so the fuses are compared at the `IOLOGIC` bel. The register's Q
+  of `IOB_IREG` is left unconnected; both tools still pack it.
+- **I/O standards.** A single-ended buffer may omit `IO_TYPE`; the vendor then
+  uses LVCMOS18 on GW1N/GW2A and LVCMOS33 on GW5A (read from its
+  `top.io.cst` with an `OBUF` on GW1N-9C, GW2A-18C and GW5A-25A), and the
+  case is batched by that voltage. It may also set `BANK_VCCIO`, which
+  batches it by that voltage when it has no `IO_TYPE`. A case with no
+  attributes gets no `IO_PORT` line: the vendor rejects one without
+  attributes (CT2000).
+- **`IO_BANK`** is a pseudo-primitive: two or three single-ended buffers, each
+  with its own type and attributes, on pins of one bank that holds no harness
+  pin (`Sites.iobank`, at least three free pins). Buffer n is the param `IO<n>`
+  and its attributes `IO<n>_<attribute>`. It is alone in its design, so every
+  difference in its bank belongs to it. Outputs of different voltages in one
+  bank are rejected by the vendor (CT1136), as is a `BANK_VCCIO` that
+  contradicts an `IO_TYPE` (CT1108); see "Reject agreement".
 
 ## Running
 
@@ -313,10 +359,12 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
     GOWINHOME=... python3 tools/tiled_fuzzer.py -d GW1N-9C [-n 20] [--prims LUT4 DFFRE] [-j 4]
 
 One fuzzer run per device makes all designs; `tests/test_fuzz.py` has a test
-per primitive, plus one for unattributed tiles and one for failing
-combinations. Known bugs are in its `KNOWN` list (see below); their failures
-are logged as xfail. Cases the vendor rejects are
-skipped: a generator limit, not an Apicula failure. Reports are in
+per primitive, plus one for unattributed tiles, one for failing combinations
+and one per pinned case. Known bugs are in its `KNOWN` list (see below); their
+failures are logged as xfail. Cases the vendor rejects for the harness or the
+netlist (`invalid`) are skipped: a generator limit, not an Apicula failure.
+Cases it rejects as illegal must fail in Apicula too (see "Reject
+agreement"). Reports are in
 `--fuzz-out/<device>`, with `results.json` holding every case.
 
 CI (the `fuzz` job in `.github/workflows/toolchain.yml`) runs the tests for
@@ -354,6 +402,53 @@ where there is one.
 Unattributed tiles and failing combinations are not per case, and keep a
 single reason each.
 
+## Reject agreement
+
+When the vendor rejects a case's settings as illegal, Apicula must reject them
+too. A case is *rejected* when the vendor log has one of `REJECT_CODES` about
+it (the instance, or a net or pad named after it): `PA1002` (invalid
+parameter value), `CT1108` (illegal port attribute, e.g. a `BANK_VCCIO` that
+contradicts the `IO_TYPE`) or `CT1136` (a bank voltage that conflicts with a
+locked or constrained one; the vendor moves the pad). The vendor writes a
+bitstream after these warnings anyway; Pepijn decided that Apicula must not
+accept illegal values. If Yosys, nextpnr or `gowin_pack` then stops with an
+error, the case is `rejected`, which passes; if Apicula makes a bitstream, it
+is `accepted`, a failure.
+
+- Both flows run for a design of a single case even when one of them fails, so
+  a rejection can be checked against the other flow. A design of several cases
+  that fails in a flow is split as before, and so is one in which the vendor
+  rejects any case: a rejection can name an innocent case. `CT1136` names the
+  pad that loses the bank voltage, not the case that set it (seen with an
+  `IBUF` `BANK_VCCIO=1.2` next to an `OBUF` without `IO_TYPE`, which the
+  vendor makes LVCMOS18, on GW1N-9C). A message that names only a harness pad
+  names no case: it neither rejects a case nor splits the design.
+- Every other vendor error stays `invalid` and is skipped: those are rules of
+  the harness or the netlist (PR2060, PR0018, PR1113, PA2085, ...).
+- A failing combination does not count if the vendor rejected one of its cases.
+
+### Pinned cases
+
+`PINNED` in `tests/test_fuzz.py` holds cases the generator does not reach,
+taken from bug reports: (device, primitive, params, pads, issue, status).
+`test_pinned` runs each in a design of its own, at the given pins (in any bank,
+SiP-locked ones too) or on the first site of its kind. The status is the one
+the case must get: `ok` or `rejected` for a case that must pass, else the
+failing status its issue explains, which xfails. Any other status fails, and a
+known failure that passes is a warning, as with `KNOWN`. The vendor decides at
+run time whether a case passes; the status of a known bug only says how it
+fails.
+
+| Issue | Device | Case | Vendor (IDE 1.9.10.03) | Status |
+| --- | --- | --- | --- | --- |
+| #409 | GW1N-9C, GW2A-18C | rPLL `ODIV_SEL=3` | PA1002 | accepted |
+| #622 | GW1N-9C | IBUF LVCMOS33 on pin 80 (bank 3) | sets bank 3 to 1.8 V | mismatch |
+| #622 | GW1N-9C | OBUF LVCMOS33 on pin 80 | CT1136, moves the pad | accepted |
+| #433 | GW2A-18C | OBUF on IOL47A, `BANK_VCCIO=3.3` without `IO_TYPE` | CT1108 | rejected |
+| #433 | GW2A-18C | OBUF on IOL47A, LVCMOS33 with `BANK_VCCIO=1.8` | CT1108 | rejected |
+| #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | unsupported |
+| — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
+
 ## Adding a primitive
 
 Add it to `SITES` in `primitive_strategies.py`, with a site kind; without one it
@@ -366,3 +461,85 @@ generated parameters. A new kind with a pool of sites also needs it in `Sites`.
 Device-dependent parameter values go in `Primitives.fixed`. Rules involving several
 parameters, such as the PLL VCO range in `gowin_pll.py`, are filters on the
 strategy.
+
+## Evidence for the I/O cases and reject agreement
+
+How these cases work is in "Site kinds", "Reject agreement" and "Pinned
+cases". Measured with IDE 1.9.10.03, nextpnr b4faf934 and master e6dc4a6,
+through the fuzzer's own flow (`--replay` or `run_batch`) unless marked
+inferred.
+
+### IOB registers (#668)
+
+- On GW1N-9C, GW2A-18C and GW5A-25A, with DFF, DFFR, DFFRE, DFFNCE, DFFPE and
+  DFFNS, both tools pack the flip-flop into the same IOLOGIC. Apicula lacks
+  `CLKIMUX`/`CLKOMUX=ENABLE`, `SRMODE=LSR_OVER_CE`, `CEIMUX_1`/`CEOMUX_1`,
+  `OUTMODE=OREG`, `OREG_REGSET` and the `*_INREGMODE`/`OUTREGMODE` rows, and
+  sets a stray `LSRxMUX_0`. No vendor DRC fired.
+- nextpnr's `ioreg_in_iob` packs only IOBUFs, `ireg_in_iob` only IBUFs and
+  `oreg_in_iob` only OBUFs; the vendor's options pack the same way, so they
+  are passed for the whole design.
+- KNOWN: `IOB_IREG|IOB_OREG|IOB_IOREG`, all devices → #668.
+
+### Reject agreement (#409, #433, #622)
+
+- The vendor errors that stay `invalid`, all seen in CI: PR2060, PR0018,
+  PR0026, PR1113, PR1016, PR1079, PA2068, PA2050, PA2067, PR1082, PR0003/4,
+  PA2085, CT1094.
+- The pinned cases' vendor results are in the table under "Pinned cases". The
+  generator can't reach them: `ODIV_SEL` is an enum in `primitive.xml`,
+  `package_pins` avoids locked banks, and #433's cases need one fixed pin.
+- #622's IBUF: the vendor sets bank 3 to 1.8 V, Apicula to 3.3 V (the bank row
+  plus 70 IOB rows).
+- Harness bugs fixed on the way:
+  - `allocate()` looped forever (9.6 GB measured) on a device with no DSP
+    (GW1N-1, GW1NZ-1): a shared kind with an empty site pool never empties its
+    queue. Such kinds are skipped, as the I/O path already did. No CI device
+    lacks a site kind, so no test covers this.
+  - A case without `IO_PORT` attributes wrote `IO_PORT "x" ;`, which the
+    vendor rejects (CT2000). No line is written.
+
+### I/O standards and IO_BANK
+
+- Without `IO_TYPE` the vendor uses LVCMOS18 on GW1N/GW2A and LVCMOS33 on
+  GW5A-25A (its `top.io.cst`, with an `OBUF` on GW1N-9C, GW2A-18C and
+  GW5A-25A). `gowin_pack` uses LVCMOS12 (#433): bank and IOB `DRIVE` rows
+  differ, and with a `BANK_VCCIO` that fits the vendor's default (1.8 on
+  GW1N-9C and GW2A-18C, 3.3 on GW5A-25A) it stops with "Default IO_TYPE
+  (LVCMOS12) and BANK_VCCIO conflict". Covered by the generic I/O entry and
+  the `IO_BANK` entry; the 1.8 V cases are pinned.
+- The vendor accepts, and `gowin_pack` stops with `IO_TYPE conflict` on,
+  LVCMOS33 + SSTL33_I + PCI33 in one bank, an LVCMOS33 output with an LVCMOS18
+  input, and an LVDS25 output with LVCMOS33 and LVCMOS25 inputs.
+- `IO_BANK` has KNOWN entries of its own: explicit `IO_TYPE`s that differ (one
+  `IO_TYPE` per bank), an output without `IO_TYPE` (#433), and any attribute
+  besides `IO_TYPE` (the attribute rows and the untraced CT1108 legality
+  table). Buffers that share one explicit `IO_TYPE` and set nothing else must
+  pass on GW1N and GW2A: an `OBUF`, `IBUF` and `IOBUF`, all LVCMOS33, replay
+  `ok` on GW1N-9C and GW2A-18C. On GW5A-25A the same case, two LVCMOS33
+  `IBUF`s and two `IBUF`s without `IO_TYPE` all differ: a bank row of the
+  input-only bank, the outputs' IOB `PULLMODE`/`SLEWRATE`/`IOB_UNKNOWN67`
+  rows, and without `IO_TYPE` the `LVDS_OUT` rows of the bank's unused pins.
+  So `IO_BANK` keeps an `any_params` entry on GW5A.
+- `Sites.iobank` needs a bank with no harness pin and three free pins; on
+  GW1N-9C only bank 2 qualifies.
+
+### Bugs not given a new test
+
+- #534: TLVDS_OBUF LVDS25 @ IOT16A/B with the clock LVCMOS33 @ IOT27A
+  differs in fuses on GW2A-18 and GW2A-18C alike: the vendor sets bank 0 to
+  3.3 V, Apicula to 1.2 V (`get_lvds_bank_vccio`) with a `BANK_VCCIO` row on
+  every IOB of the bank. The existing `TLVDS_(OBUF|TBUF|IOBUF)` / `GW2A` KNOWN
+  entry tracks it.
+- #547: OBUF LVCMOS33 @ IOB7A on GW1N-1 passes on master; the same nextpnr
+  JSON packed before #548 differs on `IOBA: DRIVE=8,OPENDRAIN=OFF`. Fixed;
+  only hardware confirmation is open.
+
+### Devices
+
+No new CI device: every tracked bug except the fixed #547 shows on GW1N-9C,
+GW2A-18C or GW5A-25A. Local full runs at `-j 2` (count 2, seed 7): GW1N-9C
+635 s (156 designs, 12–13 min in CI), GW1N-1 586 s (195 designs), GW2A-18
+847 s (222 designs); inferred CI cost from the 9C ratio ≈1.2: GW1N-1 ≈12 min,
+GW2A-18 ≈17 min. Adding one later needs an `UNAVAILABLE` list first: 79 of 89
+GW1N-1 invalids and 58 of 85 GW2A-18 invalids are PA2085 (no resource).

@@ -27,10 +27,14 @@ Each case is then checked twice:
 
 Statuses: ok; mismatch (vendor and Apicula differ); decode (they agree with
 each other but not with the generated case: an unpacker bug, or a mistake both
-make); invalid (the vendor rejected the case: a rule the generator should
-learn); unsupported (the Apicula flow failed on it: a failure to fix, like a
-mismatch). The exit status is 1 if any case failed. A design that fails in either flow is split in half and rerun
-until the failing case is alone. Failing cases are written out on
+make); invalid (the vendor rejected the case for its harness or netlist: a
+rule the generator should learn); rejected (the vendor rejected the case's
+settings as illegal, REJECT_CODES, and the Apicula flow failed on it too);
+accepted (the vendor rejected the settings, but Apicula made a bitstream: a
+failure); unsupported (the Apicula flow failed on it: a failure to fix, like a
+mismatch). The exit status is 1 if any case failed. A design that fails in
+either flow, or with settings the vendor rejects, is split in half and rerun
+until the case is alone. Failing cases are written out on
 their own for `--replay`.
 
 Tools: YOSYS and NEXTPNR environment variables, else yosys/nextpnr-himbaechel,
@@ -43,6 +47,7 @@ import collections
 import concurrent.futures
 import copy
 import functools
+import itertools
 import json
 import os
 import random
@@ -92,7 +97,11 @@ def lone_pads(ports, prim):
     return [p for p, (d, w) in ports.items() if d == 'output' and w == 1 and re.fullmatch(r'OB?\d?', p)]
 
 # Vendor log codes that make a case invalid rather than a mismatch.
-INVALID_CODES = {'PA1002': 'invalid parameter value', 'CT1094': 'not placed at its constraint'}
+INVALID_CODES = {'CT1094': 'not placed at its constraint'}
+# Vendor warnings that reject a case's settings as illegal. The vendor still
+# writes a bitstream; Apicula must stop with an error instead.
+REJECT_CODES = {'PA1002': 'invalid parameter value', 'CT1108': 'illegal port attribute',
+                'CT1136': 'bank voltage conflicts with a locked or constrained one; the pad is moved'}
 
 
 # ---------------------------------------------------------------- sites
@@ -187,6 +196,16 @@ class Sites:
         # emulated LVDS can use any differential pair
         self.elvds += self.tlvds
         rng.shuffle(self.elvds)
+        # banks without harness pins and with at least three free pins, for
+        # IO_BANK: (row, col, 'IOBA'|'IOBB', [pin, ...]) with the place of the
+        # first pin. Taken in the order of the shuffled pins, without a draw of
+        # its own, which leaves the random state as it was.
+        harness_banks = {db.pin_bank.get(pinout[pin][0]) for pin in harness}
+        by_bank = collections.defaultdict(list)
+        for s in self.iob:
+            by_bank[io_bank(db, s[0], s[1], s[2][-1])].append(s)
+        self.iobank = [(*s[0][:3], [p[3] for p in s[:3]]) for bank, s in by_bank.items()
+                       if bank not in harness_banks and len(s) >= 3]
 
 
 def io_bank(db, r, c, ab):
@@ -209,12 +228,12 @@ def io_pads(case, site):
     return [(IO_PAD[case.prim], site[3])]
 
 
-def io_class(batch):
+def io_class(batch, device):
     """Bank voltage shared by the I/O cases of a batch, or None."""
-    return next((ps.io_vccio(c) for c, _ in batch if KINDS[c.site].batch == 'io'), None)
+    return next((ps.io_vccio(c, device) for c, _ in batch if KINDS[c.site].batch == 'io'), None)
 
 
-def allocate(cases, sites):
+def allocate(cases, sites, device):
     """Split cases into batches and give each a site. Returns [[(case, site), ...]]."""
     queues = collections.defaultdict(list)
     for case in cases:
@@ -223,6 +242,13 @@ def allocate(cases, sites):
     by_batch = lambda b: [k for k, kind in KINDS.items() if kind.batch == b]
     # alone: one per design, placed by the tools
     batches = [[(case, None)] for k in by_batch('alone') for case in queues.pop(k, [])]
+    # bank: one per design, on pins of a bank of its own
+    for k in by_batch('bank'):
+        group, free = queues.pop(k, []), getattr(sites, k)
+        if group and not free:
+            print(f'no {k} sites for {sorted({c.prim for c in group})}; {len(group)} cases not run')
+        elif group:
+            batches += [[(case, free[i % len(free)])] for i, case in enumerate(group)]
     # wide LUT trees: in designs of their own, with no LUT INIT used twice in a design
     batch, inits = [], set()
     for case in queues.pop('widelut', []):
@@ -243,7 +269,7 @@ def allocate(cases, sites):
     for case in (case for k in by_batch('io') for case in queues.pop(k, [])):
         pool = (case.prim.split('_')[0].lower() if case.site == 'diob'
                 else 'iob16' if case.prim in ('IDES16', 'OSER16') else 'iob')
-        by_vccio[(ps.io_vccio(case), pool)].append(case)
+        by_vccio[(ps.io_vccio(case, device), pool)].append(case)
     for (_, pool), group in by_vccio.items():
         free = getattr(sites, pool)
         if not free:
@@ -252,7 +278,11 @@ def allocate(cases, sites):
         for i in range(0, len(group), len(free)):
             batches.append(list(zip(group[i:i + len(free)], free)))
     # the rest share designs: two LUTs or one flip-flop per slice, one case per
-    # site of the other kinds, and one of each single kind
+    # site of the other kinds, and one of each single kind. A kind without
+    # sites on this device (DSP on GW1N-1) would never empty its queue.
+    for k in by_batch('shared'):
+        if k not in ('lut', 'dff') and queues.get(k) and not getattr(sites, k):
+            print(f'no {k} sites for {sorted({c.prim for c in queues[k]})}; {len(queues.pop(k))} cases not run')
     while any(queues.values()):
         batch = []
         luts, dffs = queues['lut'], queues['dff']
@@ -420,15 +450,17 @@ def netlist(batch, spec, pins, harness_io_type=None):
 
 # ---------------------------------------------------------------- flows
 
-def run_vendor(workdir, mod, cst, vendor_device, part):
+def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=()):
     pnr = codegen.Pnr()
     pnr.device, pnr.partnumber, pnr.netlist, pnr.cst = vendor_device, part, mod, cst
+    for mode in iob_regs:
+        pnr.opt.options[f'{mode}_in_iob'] = '1'
     os.makedirs(workdir, exist_ok=True)
     with open(os.path.join(workdir, 'gw_sh.log'), 'w') as log:
         return pnr.run_pnr(workdir=workdir, stdout=log)
 
 
-def run_apicula(workdir, mod, cst, names, device, part):
+def run_apicula(workdir, mod, cst, names, device, part, iob_regs=()):
     os.makedirs(workdir, exist_ok=True)
     mod = copy.deepcopy(mod)
     for prim in mod.primitives.values():
@@ -467,7 +499,8 @@ def run_apicula(workdir, mod, cst, names, device, part):
         json.dump(syn, f)
     subprocess.run([tool('NEXTPNR', 'nextpnr-himbaechel', 'yowasp-nextpnr-himbaechel-gowin'),
                     '--json', 'syn.json', '--write', 'pnr.json', '--device', part,
-                    '--vopt', f'family={device}', '--vopt', 'cst=top.cst'],
+                    '--vopt', f'family={device}', '--vopt', 'cst=top.cst',
+                    *(arg for mode in iob_regs for arg in ('--vopt', f'{mode}_in_iob'))],
                    cwd=workdir, check=True, stdout=log, stderr=subprocess.STDOUT)
     subprocess.run([sys.executable, '-m', 'apycula.gowin_pack', '-d', device, '-o', 'top.fs', 'pnr.json'],
                    cwd=workdir, check=True, stdout=log, stderr=subprocess.STDOUT,
@@ -1142,7 +1175,8 @@ class Io(Kind):
             conns[pad] = f'{name}_pad' + ('_n' if k else '')
             getattr(d.mod, PORT_LISTS[ports[pad][0]]).add(conns[pad])
             d.cst.ports[conns[pad]] = pin
-            d.cst.attrs[conns[pad]] = dict(case.params)
+            if case.params:  # the vendor rejects an IO_PORT line without attributes (CT2000)
+                d.cst.attrs[conns[pad]] = dict(case.params)
 
     def describe(self, dec, case, site):
         cell = dec.first(lambda typ: typ.endswith('BUF'), site, f'_{site[2][-1]}')
@@ -1197,6 +1231,70 @@ class Iol(Kind):
 
     def generated(self, case, conns, spec):
         return {'cell': case.prim, 'params': literals(case.params)}
+
+
+class IobReg(Kind):
+    """A flip-flop (IOB_IREG, IOB_OREG, IOB_IOREG) that both tools pack into
+    the I/O logic of its pad, (row, col, 'IOBA'|'IOBB', pin). Compared on
+    fuses, like a primitive without a decoder."""
+    batch = 'io'
+    placement = 'pin'
+    owner, tiles = Iol.owner, Iol.tiles  # the I/O logic it is packed into
+
+    def wire(self, d, name, case, site, conns, sources):
+        params = dict(case.params)
+        typ = params.pop('TYPE', d.spec[case.prim]['params']['TYPE']['default'])
+        pad = f'{name}_pad'
+        d.cst.ports[pad] = site[3]
+        d.cst.attrs[pad] = {'IO_TYPE': ps.IOL_IO_TYPE}
+        # clock and control inputs, each from its own pin; D and Q below
+        src = iter(sources)
+        ctrl = {port: 'clk' if port == 'CLK' else next(src)
+                for port, (direction, _) in d.spec[typ]['ports'].items()
+                if direction == 'input' and port != 'D'}
+        d_in, q = f'{name}_d', f'{name}_q'
+        if case.prim == 'IOB_IREG':
+            d.mod.inputs.add(pad)
+            d.inst('IBUF', f'{name}_buf', {'I': pad, 'O': d_in})
+        elif case.prim == 'IOB_OREG':
+            d_in = next(src)
+            d.mod.outputs.add(pad)
+            d.inst('OBUF', f'{name}_buf', {'I': q, 'O': pad})
+        else:  # IOB_IOREG: an input and an output flip-flop on one IOBUF
+            oq = f'{name}_oq'
+            d.mod.inouts.add(pad)
+            d.mod.wires.add(oq)
+            d.inst('IOBUF', f'{name}_buf', {'IO': pad, 'O': d_in, 'I': oq, 'OEN': next(src)})
+            d.inst(typ, f'{name}_oreg', {**ctrl, 'D': next(src), 'Q': oq}, params.items())
+        d.mod.wires.update([d_in, q])
+        d.inst(typ, name, {**ctrl, 'D': d_in, 'Q': q}, params.items())
+        return True
+
+
+class IoBank(Kind):
+    """IO_BANK: two or three buffers on pins of one bank, (row, col,
+    'IOBA'|'IOBB', [pin, ...]) with the place of the first pin. Buffer n is
+    the param IO<n>, its IO_PORT attributes IO<n>_<attribute>. Alone in its
+    design and compared on fuses; differences on the bank's other pins belong
+    to it as the bank's only I/O case."""
+    batch = 'bank'
+    placement = 'pin'
+    cell_params = False
+
+    def wire(self, d, name, case, site, conns, sources):
+        params, src = dict(case.params), itertools.cycle(sources)
+        bufs = [prim for k, prim in sorted(params.items()) if re.fullmatch(r'IO\d', k)]
+        for n, (prim, pin) in enumerate(zip(bufs, site[3])):
+            ports, pad_port, pad = d.spec[prim]['ports'], IO_PAD[prim], f'{name}_io{n}_pad'
+            getattr(d.mod, PORT_LISTS[ports[pad_port][0]]).add(pad)
+            inputs = {port: next(src) for port, (direction, _) in ports.items()
+                      if direction == 'input' and port != pad_port}
+            d.inst(prim, f'{name}_io{n}', {pad_port: pad, **inputs})
+            d.cst.ports[pad] = pin
+            attrs = {k.split('_', 1)[1]: v for k, v in params.items() if k.startswith(f'IO{n}_')}
+            if attrs:
+                d.cst.attrs[pad] = attrs
+        return True
 
 
 class Clock(Kind):
@@ -1309,8 +1407,14 @@ class WideLut(Kind):
 
 # in allocation order within each batch class
 KINDS = {'clock': Clock(), 'lone': Lone(), 'widelut': WideLut(), 'alu': Alu(), 'ssram': Ssram(),
-         'iob': Io(), 'diob': Io(), 'iol': Iol(), 'lut': Lut(), 'dff': Dff(),
+         'iob': Io(), 'diob': Io(), 'iol': Iol(), 'iobreg': IobReg(), 'iobank': IoBank(), 'lut': Lut(), 'dff': Dff(),
          'bsram': Bsram(), 'pll': Pll(), 'plla': Plla(), 'dsp': Dsp(), 'osc': Osc()}
+
+
+def vendor_errors(workdir):
+    """{(name, code): [messages]} of the vendor log, for a run that wrote no bitstream."""
+    log = os.path.join(workdir, 'vendor/impl/pnr/top.log')
+    return codegen.Pnr.read_err_log(log) if os.path.exists(log) else {}
 
 
 def vendor_failed(workdir):
@@ -1320,6 +1424,13 @@ def vendor_failed(workdir):
         with open(log, errors='replace') as f:
             why = [line.strip() for line in f if line.startswith('ERROR')]
     return {'error': 'vendor produced no bitstream', 'why': why}, None
+
+
+def rejections(errs, name):
+    """The vendor's REJECT_CODES messages about case `name`: about the
+    instance, or a net or pad named after it (CT1108 names the pad)."""
+    return [msg for (n, code), msgs in errs.items() if code in REJECT_CODES
+            and (n == name or n.startswith(name + '_')) for msg in msgs]
 
 
 _apicula_error = re.compile(r'\w*(Error|Exception): ')
@@ -1334,49 +1445,69 @@ def apicula_errors(log):
 def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=None):
     vendor_device, part, _ = DEVICES[device]
     mod, cst, names, wiring = netlist(batch, spec, pins, harness_io_type)
-    vendor = functools.partial(run_vendor, os.path.join(workdir, 'vendor'), mod, cst, vendor_device, part)
+    # IOB_* cases: ask both tools to pack registers into I/O logic. Only those
+    # cases put a flip-flop next to a buffer, so no other case is affected.
+    iob_regs = sorted({case.prim[4:].lower() for case, _ in batch if case.site == 'iobreg'})
+    vendor = functools.partial(run_vendor, os.path.join(workdir, 'vendor'), mod, cst, vendor_device, part, iob_regs)
 
     def apicula():
         try:
-            return run_apicula(os.path.join(workdir, 'apicula'), mod, cst, names, device, part)
+            return run_apicula(os.path.join(workdir, 'apicula'), mod, cst, names, device, part, iob_regs)
         except subprocess.CalledProcessError:
             return None
 
     # With kinds nextpnr places, Apicula runs first and the vendor gets the
     # location nextpnr chose; with kinds the vendor places, the vendor runs
     # first and nextpnr gets its pins and sites. Otherwise the two flows are
-    # independent and run at the same time.
+    # independent and run at the same time. A flow that fails stops the other
+    # one, unless the design is a single case, which the vendor may reject:
+    # then both run, and Apicula must fail too.
     placements = {KINDS[case.site].placement for case, _ in names.values()}
     follow = 'nextpnr' in placements
-    if follow or 'vendor' in placements:
-        vres = None if follow else vendor()
-        if vres is None and not follow:
-            return vendor_failed(workdir)
-        if 'vendor' in placements:
+    alone = len(names) == 1
+    if follow:
+        ares = apicula()
+        for name, (case, site) in list(names.items()):
+            placement = ares and KINDS[case.site].from_placed(db, case, ares[2].get(name))
+            if placement:
+                names[name] = (case, placement[0])
+                cst.cells[name] = placement[1]
+        vres = vendor() if ares or alone else None
+    elif 'vendor' in placements:
+        vres = vendor()
+        if vres:
             cst.ports.update(vendor_pins(os.path.join(workdir, 'vendor')))
             vt = chipdb.tile_bitmap(db, vres.bitmap, empty=True)
             for name, (case, site) in list(names.items()):
                 names[name] = (case, KINDS[case.site].vendor_site(db, vt, case) or site)
-        ares = apicula()
+        ares = apicula() if vres or (alone and any(rejections(vendor_errors(workdir), n) for n in names)) else None
     else:
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             vfut, afut = pool.submit(vendor), pool.submit(apicula)
             vres, ares = vfut.result(), afut.result()
-    # a design the vendor rejects is invalid, whatever Apicula does with it
-    if not follow and vres is None:
-        return vendor_failed(workdir)
-    if ares is None:
-        return {'error': 'the Apicula flow failed', 'why': apicula_errors(os.path.join(workdir, 'apicula/tools.log'))}, None
-    abm, aslots, placed = ares
-    if follow:
-        for name, (case, site) in list(names.items()):
-            placement = KINDS[case.site].from_placed(db, case, placed.get(name))
-            if placement:
-                names[name] = (case, placement[0])
-                cst.cells[name] = placement[1]
-        vres = vendor()
-        if vres is None:
+    errs = vres.errs if vres else vendor_errors(workdir)
+    rejected = {name: why for name in names if (why := rejections(errs, name))}
+    if rejected and not alone:
+        # judge each case alone: a rejection can name an innocent case (CT1136
+        # names the pad that loses the bank voltage, not the one that set it)
+        return {'error': 'the vendor rejected settings', 'why': [m for ms in rejected.values() for m in ms]}, None
+    # a case with settings the vendor rejects is judged by whether Apicula
+    # failed too, not by bitstreams: the vendor may have moved its pad
+    if vres is None or ares is None or rejected:
+        if not alone:  # split the design to find the case
+            if ares is None and (vres or follow):
+                return {'error': 'the Apicula flow failed', 'why': apicula_errors(os.path.join(workdir, 'apicula/tools.log'))}, None
             return vendor_failed(workdir)
+        (name, (case, site)), = names.items()
+        if name in rejected:
+            status, why = 'accepted' if ares else 'rejected', rejected[name]
+        elif vres is None:  # a design the vendor rejects is invalid, whatever Apicula does with it
+            status, why = 'invalid', vendor_failed(workdir)[0]['why']
+        else:  # unsupported is a failure to fix in Apicula, not a case to drop
+            status, why = 'unsupported', apicula_errors(os.path.join(workdir, 'apicula/tools.log'))
+        return {'cases': {name: {'case': case.to_json(), 'site': site, 'status': status, 'why': why}},
+                'unattributed': {}}, None
+    abm, aslots, placed = ares
     b = types.SimpleNamespace(db=db, placed=placed, vslots=vres.extra_slots, aslots=aslots,
                               vt=chipdb.tile_bitmap(db, vres.bitmap, empty=True),
                               at=chipdb.tile_bitmap(db, abm, empty=True))
@@ -1544,8 +1675,9 @@ class Run:
         self.cases, self.unattributed, self.combinations = [], {}, []
 
     def failures(self, prim=None):
-        """Results that are neither ok nor invalid (a case the vendor rejected)."""
-        return [r for r in self.cases if r['status'] not in ('ok', 'invalid')
+        """Results that are neither ok, nor rejected by both flows, nor
+        invalid (a case the vendor rejected for its harness or netlist)."""
+        return [r for r in self.cases if r['status'] not in ('ok', 'rejected', 'invalid')
                 and (prim is None or r['case']['prim'] == prim)]
 
 
@@ -1556,35 +1688,63 @@ def primitives(device):
     return [p for p in sorted(prims.spec) if p not in ps.UNAVAILABLE.get(device, ()) and p not in ps.NOT_PRIMITIVES]
 
 
+def load_db(device):
+    return chipdb.load_chipdb(os.path.join(os.path.dirname(chipdb.__file__), f'{device}.msgpack.xz'))
+
+
+def load_case(path):
+    """The (case, site) pair of a saved case, <status>_<name>.json."""
+    with open(path) as f:
+        d = json.load(f)
+    return ps.Case.from_json(d['case']), tuple(d['site']) if d['site'] else None
+
+
+def pinned_case(device, prim, params, pads=None):
+    """The (case, site) pair of a case at a chosen place: on `pads` (pin
+    numbers or names, in any bank, SiP-locked ones too), else on the first
+    site of its kind. The device's fixed parameters (DEVICE) are added."""
+    vendor_device, _, package = DEVICES[device]
+    db, spec = load_db(device), ps.Primitives(device, vendor_device)
+    fixed = {name: v for name, p in spec.spec[prim]['params'].items() if (v := spec.fixed(name, p)) is not None}
+    case = ps.Case(prim, tuple(sorted({**fixed, **params}.items())))
+    if pads is None:
+        pinout = package_pins(db, vendor_device, device, package)
+        return case, min(getattr(Sites(db, random.Random(0), pick_pins(db, pinout), pinout), case.site))
+    pinout = db.pinout.get(vendor_device, db.pinout[device])[package]
+    numbers = {name: num for num, (name, _) in pinout.items()}
+    places = []
+    for pad in pads:
+        num = pad if pad in pinout else numbers[pad]
+        row, col, ab = gowin_unpack.tbrl2rc(db, pinout[num][0])
+        places.append((row, col, f'IOB{ab}', num))
+    return case, places[0] if len(places) == 1 else (*places[0][:3], [p[3] for p in places])
+
+
 def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=print):
     """Run the fuzzer on `device`: `count` cases of each primitive (default
-    all, see primitives()), or the cases of `replay` files. Writes reports to
-    `out` and returns a Run."""
+    all, see primitives()), or the (case, site) pairs of `replay`, one per
+    design. Writes reports to `out` and returns a Run."""
     vendor_device, part, package = DEVICES[device]
-    db = chipdb.load_chipdb(os.path.join(os.path.dirname(chipdb.__file__), f'{device}.msgpack.xz'))
+    db = load_db(device)
     spec = ps.Primitives(device, vendor_device)
     pinout = package_pins(db, vendor_device, device, package)
     pins = pick_pins(db, pinout)
     rng = random.Random(seed)
     sites = Sites(db, rng, pins, pinout)
     if replay:
-        batches = []
-        for path in replay:
-            with open(path) as f:
-                d = json.load(f)
-            batches.append([(ps.Case.from_json(d['case']), tuple(d['site']) if d['site'] else None)])
+        batches = [[pair] for pair in replay]
     else:
         names = [p for p in prims or primitives(device) if p in spec.spec]
         # dict.fromkeys drops repeated draws and, unlike a set, keeps their order
         cases = [c for p in names for c in dict.fromkeys(ps.draw(spec.case(p), count, seed))]
         rng.shuffle(cases)
-        batches = allocate(cases, sites)
+        batches = allocate(cases, sites, device)
     log(f'{sum(map(len, batches))} cases in {len(batches)} designs; pins {pins}')
 
     # Differences of the harness alone, with each harness I/O standard the
     # batches need. They are subtracted from the batches' differences.
     baselines = {}
-    for vccio in dict.fromkeys(map(io_class, batches)):
+    for vccio in dict.fromkeys(io_class(b, device) for b in batches):
         io_type = HARNESS_IO_TYPE.get(vccio)
         _, b = run_batch(device, db, spec.spec, pins, [], os.path.join(out, f'baseline_{io_type}'), None, io_type)
         if b is None:
@@ -1592,8 +1752,9 @@ def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=prin
         baselines[vccio] = b
 
     def run(i, batch):
+        vccio = io_class(batch, device)
         report, _ = run_batch(device, db, spec.spec, pins, batch, os.path.join(out, i),
-                              baselines[io_class(batch)], HARNESS_IO_TYPE.get(io_class(batch)))
+                              baselines[vccio], HARNESS_IO_TYPE.get(vccio))
         with open(os.path.join(out, i, 'report.json'), 'w') as f:
             json.dump(report, f, indent=1)
         return report
@@ -1604,21 +1765,15 @@ def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=prin
         """Record a design's results; returns the halves to run when a design
         with several cases failed."""
         if 'error' in report:
-            if len(batch) > 1:
-                # an error stops the whole design: split it to find the case. If
-                # Apicula fails on a design the vendor accepts, that is a failure
-                # in itself, even when every case passes alone.
-                log(f'{i}: {report["error"]}; splitting')
-                if 'Apicula' in report['error']:
-                    result.combinations.append({'design': i, 'cases': [c.to_json() for c, _ in batch],
-                                                'why': report.get('why', [])})
-                half = len(batch) // 2
-                return [(f'{i}a', batch[:half]), (f'{i}b', batch[half:])]
-            case, site = batch[0]
-            # unsupported is a failure to fix in Apicula, not a case to drop
-            status = 'unsupported' if 'Apicula' in report['error'] else 'invalid'
-            report = {'cases': {f'inst0_{case.prim}': {'case': case.to_json(), 'site': site, 'status': status,
-                                                        'why': report.get('why', [])}}, 'unattributed': {}}
+            # an error stops the whole design: split it to find the case. If
+            # Apicula fails on a design the vendor accepts, that is a failure
+            # in itself, even when every case passes alone.
+            log(f'{i}: {report["error"]}; splitting')
+            if 'Apicula' in report['error']:
+                result.combinations.append({'design': i, 'cases': [c.to_json() for c, _ in batch],
+                                            'why': report.get('why', [])})
+            half = len(batch) // 2
+            return [(f'{i}a', batch[:half]), (f'{i}b', batch[half:])]
         for name, res in report['cases'].items():
             res['design'] = i
             result.cases.append(res)
@@ -1640,9 +1795,12 @@ def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=prin
                 for j, half in record(i, batch, fut.result()):
                     running[pool.submit(run, j, half)] = (j, half)
 
-    unsupported = {json.dumps(r['case'], sort_keys=True) for r in result.cases if r['status'] == 'unsupported'}
+    # a combination does not fail if one of its cases fails alone, or if the
+    # vendor rejected one of them
+    failed_alone = {json.dumps(r['case'], sort_keys=True) for r in result.cases
+                    if r['status'] in ('unsupported', 'rejected', 'accepted')}
     for combo in result.combinations:
-        combo['alone_ok'] = not any(json.dumps(c, sort_keys=True) in unsupported for c in combo['cases'])
+        combo['alone_ok'] = not any(json.dumps(c, sort_keys=True) in failed_alone for c in combo['cases'])
     with open(os.path.join(out, 'results.json'), 'w') as f:
         json.dump({'cases': result.cases, 'combinations': result.combinations,
                    'unattributed': {f'{d} {t}': bits for (d, t), bits in result.unattributed.items()}}, f, indent=1)
@@ -1669,7 +1827,8 @@ def main(argv):
     ap.add_argument('-o', '--out', default='fuzz-out')
     ap.add_argument('-j', '--jobs', type=int, default=1, help='designs run at the same time')
     args = ap.parse_args(argv)
-    result = fuzz(args.device, args.out, args.count, args.seed, args.jobs, args.prims, args.replay)
+    replay = args.replay and [load_case(path) for path in args.replay]
+    result = fuzz(args.device, args.out, args.count, args.seed, args.jobs, args.prims, replay)
     print('summary:', dict(collections.Counter(r['status'] for r in result.cases)),
           f'unattributed tiles: {len(result.unattributed)},',
           f'failing combinations whose cases pass alone: {sum(c["alone_ok"] for c in result.combinations)}')
