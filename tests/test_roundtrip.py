@@ -17,8 +17,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
 import roundtrip  # noqa: E402
 
-# GW5A-25A: unpack gaps #585 does not cover (doc/agent/roundtrip.md)
-DEVICES = ('GW1N-9C', 'GW2A-18C')
+DEVICES = ('GW1N-9C', 'GW2A-18C', 'GW5A-25A')
 
 # kind of failure (roundtrip.classify) -> its issue
 KNOWN = {
@@ -29,6 +28,10 @@ KNOWN = {
                     'the bitstream',
     'iobuf-elvds': '#672: gowin_unpack reads a plain buffer on either pad of a GW1N-9C top-row tile as an '
                    'ELVDS pair',
+    'node-alias': '#685: gowin_unpack names `define aliases in cell ports without the backtick',
+    'dff-control': '#685: gowin_unpack gives GW5A DFF6/7 the undriven CLK3/CE3/LSR3',
+    'lost-alu': '#685: gowin_unpack decodes no GW5A ALU (MODE_5A_0/1)',
+    'unbonded-pad': '#685: gowin_unpack reads an OBUF on a pad the package does not bond (GW5A-25A IOB65B)',
 }
 
 

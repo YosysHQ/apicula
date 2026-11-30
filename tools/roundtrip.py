@@ -68,6 +68,11 @@ PIP = re.compile(r'assign (\w+) = (\w+);')
 # (`define aliases, GT taps)
 NAMED_GAPS = {'long wire': re.compile(r'LT\d\d|LBO\d|LB\d\d'),
               'clock': re.compile(r'SPINE\d+|GT[01]0|GBO?\d+')}
+# the kind of failure (classify()) of each class of undriven wire (gaps()):
+# #585's four, and two GW5A-25A shows
+GAP_KIND = {'long wire': 'unpack-gap', 'clock': 'unpack-gap', 'empty tile': 'unpack-gap',
+            'alone-node': 'unpack-gap', 'node alias': 'node-alias', 'DFF control': 'dff-control'}
+DEFINE = re.compile(r'^`define (\w+) (\w+)$', re.M)
 
 
 # ---------------------------------------------------------------- generator
@@ -292,9 +297,11 @@ def flow(device, d, workdir):
             ports = json.load(f)['modules']['top']['ports']
         with open(os.path.join(workdir, 'top.cst'), 'w') as f:
             f.write(constraints(device, d.seed, ports))
+        # --timing-allow-fail: the round trip checks function, and nextpnr
+        # fails GW5A-25A designs with a clock through logic on hold time
         run([tool('NEXTPNR', 'nextpnr-himbaechel', 'yowasp-nextpnr-himbaechel-gowin'),
              '--json', 'synth.json', '--write', 'pnr.json', '--device', tf.DEVICES[device][1],
-             '--vopt', f'family={device}', '--vopt', 'cst=top.cst', '--seed', str(d.seed)]
+             '--vopt', f'family={device}', '--vopt', 'cst=top.cst', '--seed', str(d.seed), '--timing-allow-fail']
             + (['--vopt', d.vopt] if d.vopt else []), workdir, log)
         run([sys.executable, '-m', 'apycula.gowin_pack', '-d', device, '-o', 'top.fs', 'pnr.json'], workdir, log)
         run([sys.executable, '-m', 'apycula.gowin_unpack', '-d', device, '-o', 'unpacked.v', 'top.fs'], workdir, log)
@@ -306,8 +313,9 @@ def flow(device, d, workdir):
 class Cut:
     """Both netlists cut at registers and buffers, with the same port names.
     `points` describes each cut for the report, `problems` lists (kind, text)
-    of what could not be paired, and `lost` maps the Q ports of gold registers
-    the bitstream has no register for to their kind."""
+    of what could not be paired, `lost` maps the Q ports of gold registers
+    the bitstream has no register for to their kind, and `lost_alus` holds the
+    gold ALUs with no ALU at their bel in the unpacked netlist."""
 
     def __init__(self, device, gold, gate, pnr):
         self.device, self.gold, self.gate = device, gold['cells'], gate['cells']
@@ -316,6 +324,7 @@ class Cut:
         self.fresh = max(b for m in (gold, gate) for c in m['cells'].values()
                          for bits in c['connections'].values() for b in bits if isinstance(b, int))
         self.ports = {'gold': {}, 'gate': {}}
+        self.alus(pnr)
         self.registers(pnr)
         self.buffers(pnr)
         for name in self.ports['gate'].keys() - self.ports['gold'].keys():
@@ -344,6 +353,23 @@ class Cut:
 
     def problem(self, kind, text):
         self.problems.append((kind, text))
+
+    def alus(self, pnr):
+        """Gold ALUs with no ALU decoded at their bel: neither an ALU cell nor
+        a RAW ALU's P and G LUTs (gowin_unpack's ALU names). gowin_unpack
+        decodes none on GW5A-25A, whose slices record the mode as MODE_5A_0/1."""
+        self.lost_alus = {}
+        for name, c in pnr['cells'].items():
+            m = re.fullmatch(r'X(\d+)Y(\d+)/ALU(\d)', c['attributes'].get('NEXTPNR_BEL', ''))
+            if m and self.gold.get(name, {}).get('type') == 'ALU':
+                x, y, k = map(int, m.groups())
+                alu = f'R{y + 1}C{x + 1}_ALU_{k}'
+                if alu not in self.gate and f'{alu}_P' not in self.gate:
+                    self.lost_alus[name] = m[0]
+        if self.lost_alus:
+            name, bel = next(iter(self.lost_alus.items()))
+            self.problem('lost-alu', f'{len(self.lost_alus)} ALUs have no ALU at their bel in the unpacked '
+                                     f'netlist, as {name} at {bel}')
 
     def registers(self, pnr):
         gold, gate = self.gold, self.gate
@@ -433,7 +459,9 @@ class Cut:
         # unused pads become inputs of their own, so reading a wrong pad is a difference, not a free net
         for name in [n for n, c in gate.items() if c['type'] in tf.IO_PAD]:
             if gate[name]['type'] != 'IBUF':
-                self.problem(None, f'{name}: an output buffer the design does not have')
+                pin = unbonded(self.device, name)
+                self.problem('unbonded-pad' if pin else None, f'{name}: an output buffer the design does not have'
+                             + (f', on {pin}, which the package does not bond' if pin else ''))
             self.cut('gate', name, name, {'O'}, {'O'})
 
 
@@ -451,6 +479,20 @@ def mipi_lp_pad(device, x, y):
     keys = db.longval.get(db[y, x].ttyp, {}).get('IOBB', {})
     enable = attrids.iob_attrvals['ENABLE']
     return any([tuple(li[k]) if k > 0 else None for k in key if k] == [(mipi, enable)] for key in keys)
+
+
+def unbonded(device, buffer):
+    """The pad of unpacked `buffer` (R<row>C<col>_<type>_<A|B>) if the
+    device's package does not bond it, else None. nextpnr cannot place a
+    buffer there, so one there was read from fuses no design cell set: on
+    GW5A-25A, IOB65B (DOUT on larger packages) reads as an OBUF in every
+    bitstream, the vendor's as well."""
+    m = re.fullmatch(r'R(\d+)C(\d+)_\w+_([AB])', buffer)
+    db = _db(device)
+    pad = chipdb.loc2pin_name(db, int(m[1]) - 1, int(m[2]) - 1) + m[3]
+    vendor_device, _, package = tf.DEVICES[device]
+    bonded = {name for name, _ in db.pinout.get(vendor_device, db.pinout[device])[package].values()}
+    return None if pad in bonded else pad
 
 
 def nets(module):
@@ -530,10 +572,11 @@ def drivers(module):
 
 
 def cone(module, port):
-    """Input ports and undriven bits in the fan-in cone of `port`."""
+    """Input ports, undriven bits and cells in the fan-in cone of `port`."""
     inputs = {b: p for p, d in module['ports'].items() if d['direction'] == 'input' for b in d['bits']}
-    driver = drivers(module)
-    seen, todo, ins, undriven = set(), list(module['ports'][port]['bits']), set(), set()
+    driver = {b: n for n, c in module['cells'].items() for p, bits in c['connections'].items()
+              if c['port_directions'].get(p) == 'output' for b in bits}
+    seen, todo, ins, undriven, cells = set(), list(module['ports'][port]['bits']), set(), set(), set()
     while todo:
         b = todo.pop()
         if not isinstance(b, int) or b in seen:
@@ -542,30 +585,44 @@ def cone(module, port):
         if b in inputs:
             ins.add(inputs[b])
         elif b in driver:
-            c = driver[b]
+            cells.add(driver[b])
+            c = module['cells'][driver[b]]
             todo += [x for p, bits in c['connections'].items() if c['port_directions'].get(p) == 'input' for x in bits]
         else:
             undriven.add(b)
-    return ins, undriven
+    return ins, undriven, cells
 
 
 def gaps(device, workdir, module):
-    """The undriven bits of the unpacked `module`: bit -> (#585 class or
-    None, a name of it). Only the net's roots count, its wires that no
-    decoded pip drives: a net whose source pip is lost but that feeds LT02
-    through a decoded pip is not a long-wire gap. Long wires and the clock
-    network go by name (NAMED_GAPS); the other two classes by the bitstream
-    (undecoded())."""
+    """The undriven bits of the unpacked `module`: bit -> (class or None, a
+    name of it), the classes those of GAP_KIND. Only the net's roots count,
+    its wires that no decoded pip drives: a net whose source pip is lost but
+    that feeds LT02 through a decoded pip is not a long-wire gap.
+    - #585's: long wires and the clock network go by name (NAMED_GAPS),
+      empty tiles and alone-node fuses by the bitstream (undecoded()).
+    - 'node alias': gowin_unpack writes the wires of a Himbaechel node as
+      `define aliases of one root wire, but names the alias without the
+      backtick in cell ports. Yosys then makes the alias a net of its own,
+      apart from the root: on GW5A-25A, every IOBB port (IOBB_Q6 is R<n>C<c+1>_Q6).
+    - 'DFF control': a CLK, CE or LSR wire of a DFF in the chip database that
+      no pip can drive (GW5A-25A's DFF6/7 on CLK3/CE3/LSR3; nextpnr routes
+      them on CLK2/CE2/LSR2)."""
     driven = drivers(module).keys() | {b for p in module['ports'].values() if p['direction'] == 'input'
                                        for b in p['bits']}
     used = {b for c in module['cells'].values() for bits in c['connections'].values() for b in bits}
     used |= {b for p in module['ports'].values() for b in p['bits']}
     with open(os.path.join(workdir, 'unpacked.v')) as f:
-        pip_dests = {m[1] for m in PIP.finditer(f.read())}
+        text = f.read()
+    pip_dests = {m[1] for m in PIP.finditer(text)}
+    # an alias is a net of the module only if a cell port names it without the backtick
+    aliases = {a: root for a, root in DEFINE.findall(text) if a in module['netnames']}
+    alias_wires = aliases.keys() | set(aliases.values())
     names, db, tiles, res = nets(module), _db(device), None, {}
     for b in sorted(b for b in used - driven if isinstance(b, int)):
         wires = sorted((m for m in map(TILE_WIRE.fullmatch, names[b] - pip_dests) if m), key=lambda m: m[0])
         found = [(cls, m[0]) for m in wires for cls, wire in NAMED_GAPS.items() if wire.fullmatch(m[3])]
+        found = found or [('node alias', m[0]) for m in wires if m[0] in alias_wires]
+        found = found or [('DFF control', m[0]) for m in wires if dead_control(db, m)]
         if not found and wires:
             if tiles is None:
                 bitmap = bslib.read_bitstream(os.path.join(workdir, 'top.fs'))[0]
@@ -573,6 +630,15 @@ def gaps(device, workdir, module):
             found = [(cls, m[0]) for m in wires for cls in [undecoded(db, tiles, m[0])] if cls]
         res[b] = (found or [(None, wires[0][0] if wires else min(names[b], default=f'${b}'))])[0]
     return res
+
+
+def dead_control(db, wire):
+    """Whether tile wire `wire` (a TILE_WIRE match) is the CLK, CE or LSR of
+    a DFF in the chip database, and no pip in its tile drives it."""
+    td = db[int(wire[1]) - 1, int(wire[2]) - 1]
+    return wire[3] not in td.pips and any(
+        wire[3] in (bel.portmap.get(p) for p in ('CLK', 'CE', 'LSR'))
+        for name, bel in td.bels.items() if name.startswith('DFF'))
 
 
 def undecoded(db, tiles, wire):
@@ -597,17 +663,18 @@ def undecoded(db, tiles, wire):
     return None
 
 
-def dependent(workdir, points, undriven):
+def dependent(workdir, points, undriven, free):
     """The `points` whose value on the unpacked side depends on its undriven
-    nets of #585's classes: two copies of it, each with its own free values
-    for those, differ. Any other undriven net is the same in both copies: a
-    pip that gowin_pack drops, or a chain head that reads its carry-in (as
-    #541's 0x505a head did), is a miscompute, not a gap."""
+    bits `free`: two copies of it, each with its own free values for those,
+    differ. Any other undriven net is the same in both copies: a pip that
+    gowin_pack drops, or a chain head that reads its carry-in (as #541's
+    0x505a head did), is a miscompute, not a gap."""
+    if not points or not free:
+        return set()
     with open(os.path.join(workdir, 'gate_flat.json')) as f:
         gate = json.load(f)['modules']['top']
-    for b, (cls, _) in undriven.items():
-        if cls is None:
-            gate['ports'][f'undriven{b}'] = {'direction': 'input', 'bits': [b]}
+    for b in undriven.keys() - free:
+        gate['ports'][f'undriven{b}'] = {'direction': 'input', 'bits': [b]}
     flat = os.path.join(workdir, 'gate_dep.json')
     with open(flat, 'w') as f:
         json.dump({'modules': {'top': gate}}, f)
@@ -626,15 +693,21 @@ def dependent(workdir, points, undriven):
 
 def classify(cut, gold, gate, point, dependent, undriven):
     """Why a cut point differs, with the evidence: 'lost-iob-reg' (the gold
-    side reads a register nextpnr packed into I/O logic), 'unpack-gap' (the
-    unpacked side depends on an undriven net of #585's classes), or None."""
-    ins, _ = cone(gold, point)
+    side reads a register nextpnr packed into I/O logic), 'lost-alu' (the
+    gold side has an ALU that gowin_unpack did not decode), a GAP_KIND kind
+    from `dependent` (the unpacked side depends on undriven nets of its
+    classes), or None."""
+    ins, _, cells = cone(gold, point)
     lost = sorted((ins | {point}) & cut.lost.keys())
     if lost:
         return ('lost-iob-reg' if all(cut.lost[k] for k in lost) else None), lost
-    _, bits = cone(gate, point)
-    evidence = sorted(f'{name} ({cls or "not #585"})' for cls, name in map(undriven.get, bits))
-    return ('unpack-gap' if point in dependent else None), evidence
+    # the cells cells_sim.v's ALU flattens into
+    alus = sorted(a for a in cut.lost_alus if any(c.startswith(f'$flatten\\{a}.') for c in cells))
+    if alus:
+        return 'lost-alu', alus
+    _, bits, _ = cone(gate, point)
+    evidence = sorted(f'{name} ({cls or "unclassed"})' for cls, name in map(undriven.get, bits))
+    return dependent.get(point), evidence
 
 
 def check(device, workdir, mutate=None):
@@ -673,7 +746,11 @@ def check(device, workdir, mutate=None):
         inputs = diff.pop('in')
         if undriven is None:
             undriven = gaps(device, workdir, gate)
-        dep = dependent(workdir, sorted(diff), undriven)
+        # each point gets the first kind, in GAP_KIND's order, whose gaps it depends on
+        dep = {}
+        for kind in dict.fromkeys(GAP_KIND.values()):
+            free = {b for b, (cls, _) in undriven.items() if GAP_KIND.get(cls) == kind}
+            dep |= dict.fromkeys(dependent(workdir, sorted(diff.keys() - dep.keys()), undriven, free), kind)
         for point, (g, t) in sorted(diff.items()):
             kind, evidence = classify(cut, gold, gate, point, dep, undriven)
             res['points'].append({'point': point, 'what': cut.points.get(point.rsplit('_', 1)[0], point),

@@ -73,8 +73,8 @@ states.
 
 A failure reports, for each differing point: the gold register or port with its
 RTL `src`, the gate's tile, the input vector, and the undriven gate wires in its
-cone, each with its #585 class or `not #585`. `gaps()` sorts the undriven wires
-into #585's classes:
+cone, each with its class or `unclassed`. `gaps()` sorts the undriven wires
+into #585's four classes and two of #685's:
 
 - long wires and the clock network, by name (`LT`/`LBO`/`LB`; `SPINE`, `GT`,
   `GB`, `GBO`): unpack decodes the tap onto a long wire (`LT<-A6`) but not its
@@ -82,18 +82,27 @@ into #585's classes:
 - empty tiles and alone-node fuses, by the bitstream (`undecoded()`): the
   tile the wire starts in selects exactly one source by `gowin_pack`'s rule
   (the pip's fuses plus the alone-node fuses of the sources not taken), but
-  unpack's rule (pip fuses alone, tiles with a fuse set) selects none.
+  unpack's rule (pip fuses alone, tiles with a fuse set) selects none;
+- node aliases (#685): unpack writes a node's wires as `` `define `` aliases
+  of one root wire, but names an alias in a cell port without the backtick,
+  so Yosys makes it a net of its own. On GW5A-25A every IOBB port is one. The
+  chip databases of GW1N-9C and GW2A-18C have such ports too (BSRAM, DSP,
+  rPLL, CLKDIV), which the generator doesn't make;
+- DFF controls (#685): a DFF's `CLK`, `CE` or `LSR` wire in the chip database
+  that no pip drives (GW5A-25A's DFF6/7 on `CLK3`/`CE3`/`LSR3`; nextpnr routes
+  them on `CLK2`/`CE2`/`LSR2`).
 
 Only a net's roots are classed: its wires that no decoded pip drives. A net
 whose own source pip is missing, but that feeds `LT02` through a decoded pip,
 is not a long-wire gap.
 
 A point is classed `unpack-gap` only if its gate value depends on wires of
-those classes: two copies of the gate netlist, each with its own free values
-for them, differ there (`dependent()`). Every other undriven wire is shared
-by both copies, so a point that depends on it is unexplained: a pip that
-`gowin_pack` drops, or a chain head that reads its carry-in (#541's `0x505a`
-head did). Two sabotage runs check this:
+#585's classes: two copies of the gate netlist, each with its own free values
+for them, differ there (`dependent()`). `node-alias` and `dff-control` are
+tested the same way, in that order, on the points left. Every other undriven
+wire is shared by both copies, so a point that depends on it is unexplained:
+a pip that `gowin_pack` drops, or a chain head that reads its carry-in
+(#541's `0x505a` head did). Two sabotage runs check this:
 
 - unpack's RAW ALU decode with a wrong carry-out: `alu` fails hard on both
   devices. The first classifier excused it as a gap, through the chain head's
@@ -119,6 +128,10 @@ its `KNOWN` map:
 | `alu-i2` | an unpacked `ALU` has an `I2` port, which Yosys' `ALU` lacks | #288 |
 | `lost-iob-reg` | the gold register nextpnr packed into a pad's IOLOGIC (`IREG_TYPE`/`OREG_TYPE`/`TREG_TYPE` of its kind, on its Q or D net) has no counterpart | #668 |
 | `iobuf-elvds` | a buffer on either pad of a tile whose IOBB fuse table has a key that is `IOBUF_MIPI_LP=ENABLE` alone (every top-row I/O tile of GW1N-9C) has no twin, and the tile unpacks as one `ELVDS_<type>` on pad A | #672 |
+| `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel (GW5A-25A slices record the mode as `MODE_5A_0/1`, which unpack doesn't read) | #685 |
+| `node-alias` | the point's gate value depends on a `` `define `` alias a cell port names without the backtick | #685 |
+| `dff-control` | the point's gate value depends on a DFF control wire no pip drives | #685 |
+| `unbonded-pad` | the unpacked netlist has an output buffer on a pad the package doesn't bond (GW5A-25A's IOB65B, set in every bitstream, the IDE's too) | #685 |
 
 For #288 the checker drops `I2` and records the problem, so the rest of the
 design is still checked rather than stopping at an elaboration error. For
@@ -171,9 +184,19 @@ it on.
 It does not replace the sanity check yet: that step unpacks the examples (PLL,
 OSER, BSRAM), which the generator doesn't produce.
 
-Devices: GW1N-9C and GW2A-18C. GW5A-25A proved 0 of 10 designs even with
-mfatgg's unpack fixes (FFs without CE/LSR drivers, undriven edge wires), gaps
-#585 doesn't cover. It joins once those have an issue.
+Devices: GW1N-9C, GW2A-18C and GW5A-25A. On GW5A-25A no design proves yet:
+of 150 designs (20 per group, seeds 1 and 2), every one fails on #685's
+gaps, some also on #585 and #668, and none is unexplained. Until #685 is
+fixed, every GW5A-25A group xfails and has no design to run the mutation
+control on, so there the test catches only crashes and unexplained
+differences. A sabotage run (one LUT inverted in the unpacked netlist of
+designs that xfail, up to 8 LUTs each) was caught in `ff` (4 of 4) and
+`ioreg` (2 of 2), and missed in `logic` (4 of 4, excused by `node-alias`) and
+`alu` (1 of 1, `lost-alu`).
+
+nextpnr runs with `--timing-allow-fail`: the round trip checks function, and
+5 of 75 GW5A-25A `alu` designs at seeds 1 and 2 (a clock through logic) fail
+hold time otherwise.
 
 ## Findings at design time
 
@@ -229,7 +252,11 @@ Known issues also hide bugs behind them until they are fixed:
   the same netlist as #672 and is excused with it;
 - a register lost to #668 frees its Q, so a miscompute anywhere in the cone
   that reads it is excused with it; and `lost-iob-reg` takes nextpnr's IOLOGIC
-  cell from the pnr JSON, without reading the IOLOGIC fuses in the bitstream.
+  cell from the pnr JSON, without reading the IOLOGIC fuses in the bitstream;
+- on GW5A-25A, #685: a point whose cone holds an undecoded ALU is excused
+  whole (`lost-alu`), and a free IOBB pad frees everything it feeds
+  (`node-alias`), so a LUT inverted there goes unseen (the sabotage run
+  above); an output buffer on any unbonded pad is excused (`unbonded-pad`).
 
 ## Follow-ups
 
@@ -238,6 +265,7 @@ Known issues also hide bugs behind them until they are fixed:
   chipdb changes (yrabbit's condition in #585).
 - #288: unpack's `ALU` port list vs Yosys' `cells_sim.v`.
 - #668: IOLOGIC register fuses in `gowin_pack`.
-- GW5A-25A unpack gaps: file an issue, then add the device.
+- #685: the four gowin_unpack gaps above, which keep every GW5A-25A design
+  from proving; each fix drops its kind from the xfail reasons.
 - `equiv_simple` plus per-point SAT for kit-sized designs.
 - Run the checker on the examples and drop the sanity step.
