@@ -40,6 +40,7 @@
 `include "hil/dsp-multaddalu12x12.v"
 `include "hil/dsp-multalu27x18.v"
 `include "hil/dsp-mult27x36.v"
+`include "hil/carry-crt.v"
 
 // The DSP tests have five 64-bit outputs; w is a 5*64-bit wire.
 `define DSP_PORTS(w) \
@@ -347,6 +348,10 @@ dsp_multalu27x18 multalu27x18_i(.clk(dsp_clk), .reset(rst), `DSP_PORTS(multalu27
 wire [5*64-1:0] mult27x36;
 dsp_mult27x36 mult27x36_i(.clk(dsp_clk), .reset(rst), `DSP_PORTS(mult27x36));
 `endif
+`ifdef HIL_carry_crt
+wire [2:0] carry_crt_pass;
+carry_crt_test carry_crt(.clk(clk), .rst(rst), .pass(carry_crt_pass));
+`endif
 
 // ---- Report rows ----
 // Row (slot, i) of the report. A test owns a slot of 8 rows; the slot number
@@ -637,6 +642,9 @@ always @* begin
 	`ROW(38, "dsp-mult27x36", 1, `DSP_OUT(mult27x36, 1))
 	`ROW(38, "dsp-mult27x36", 2, `DSP_OUT(mult27x36, 2))
 	`ROW(38, "dsp-mult27x36", 3, `DSP_OUT(mult27x36, 3))
+`endif
+`ifdef HIL_carry_crt
+	`ROW(41, "carry-crt", 0, carry_crt_pass)
 `endif
 	default: ;
 	endcase
