@@ -9,6 +9,7 @@ With that in mind:
 - Spend your tokens on issues with an agreed scoped and design
 - Never submit code you don't understand
 - Prefer human-authored communication for anything you care about
+- Local LLMs are a honking great idea, we should experiment more with those.
 
 ## As maintainers
 
@@ -39,5 +40,5 @@ Does this change increase the quality and maintainability of the project?
 [^1]: I would gladly share my setup if this is useful to anyone
 [^2]: the way I think of it is that the design is the intellectual work and implementation should feel like you could hand off the work to an intern
 [^3]: it can't be overstated how important this is for building confidence in agentic changes
-[^4]: in a sense that's the whole project
+[^4]: in a sense that's almost the whole project, understanding how these FPGAs work
 [^5]: this is kind of a loophole that's good actually: when you can go form a failed test[^3] to a proven fix by mechanically translating reverse engineered[^4] assembly to python
