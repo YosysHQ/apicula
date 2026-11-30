@@ -144,6 +144,10 @@ below (the 25K's from the spike); stage 2 loaded all of them.
 - 20K `gw2a-c` += the same four.
 - 25K `gw5a-a` += readback, ddr. `HIL_BROKEN_primer25k` += `io-ser4` (#680)
   and `io-startup` (#681).
+  - #680 fixed: `gowin_pack` never set the IOB's `TRI_MUX=TMDDR` when the
+    pad's own I/O logic drives OE (`fusegenMem::setSpecOEFuse @0x30834c2`).
+    `io-ser4` moved into `gw5a-a`. The 9K and 20K passed without it, so their
+    unrouted OE input reads "enabled" there [inferred from those loads].
 - The Tang Console 60K (build-only) built `gw5a-a` too. Its CST has no pins
   for the new pads, and nextpnr refuses an unconstrained IO, so it gets
   `gw5at-a`, the old `gw5a-a` list.

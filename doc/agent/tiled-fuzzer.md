@@ -322,6 +322,11 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
   vendor reads an undriven select as GND (`getASELConNetFlag @0x1f9e1da`,
   called only from the MULT/PADD setters), nextpnr as a dynamic one. Other
   DSP primitives leave them as they are.
+  An output I/O logic primitive with a tristate output `Q1` (`ODDR`, `ODDRC`,
+  `OSER4`, `OSER8`) draws the pseudo-parameter `Q1_TO_OEN`, set or omitted.
+  When set, `Q1` drives the `OEN` of a `TBUF` in place of the `OBUF`, and the
+  pad's IOB gets `TRI_MUX=TMDDR` (`fusegenMem::setSpecOEFuse @0x30834c2`, IDE
+  1.9.10.03); the cell never sees the parameter.
 - **Fuse footprints:** BSRAM also uses the two tiles to its right, DSP its
   `DSP_AUX` tiles, an rPLL its `RPLLB` tiles, a GW5A PLL a bitstream slot, and
   I/O its bank tile.
