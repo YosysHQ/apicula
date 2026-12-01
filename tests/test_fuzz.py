@@ -83,8 +83,6 @@ KNOWN = [
      'GW5A OSER: FCLKSEL, IOB PULLMODE/SLEWRATE and HCLK TO_IHCLK rows'),
     ('ALU', ALL, any_params,
      'constant CIN: Apicula adds a head ALU where the vendor folds it into the LUTs; ALU_MODE=5'),
-    ('PADD9|PADD18', ALL, any_params,
-     'DSP: input register muxes (AIRMUX/BIRMUX), RSTGEN muxes, pre-adder rows'),
     ('ALU54D', 'GW1N|GW2A', any_params,
      'DSP: input register muxes (AIRMUX/BIRMUX, IRMATCH), pre-adder rows (PRAD_MUXA1, PRAD_FBB1); not in the '
      'parameters: on GW2A-18C it shares a DSP block, and the same differing bits, with a MULT18X18'),
@@ -174,6 +172,11 @@ PINNED = [
     ('GW1N-9C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD9', {'SOREG': "1'b0"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
+    # with SOREG a PADD must sit at pair 1; nextpnr puts it at pair 0, and the vendor places it elsewhere (CT1094)
+    ('GW1N-9C', 'PADD9', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
+    ('GW1N-9C', 'PADD18', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
+    ('GW2A-18C', 'PADD9', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
+    ('GW2A-18C', 'PADD18', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
 ]
 
 
