@@ -29,6 +29,8 @@ checked against data, or inferred. Correct them when they turn out to be wrong.
   arithmetic, with no loopback wiring.
 - [hil-io.md](hil-io.md): HIL self-checks of pads read back by their own I/O
   logic, with no loopback wiring (input register, read-back, pulls, DDR, SER4).
+- [roundtrip.md](roundtrip.md): proving the unpacked bitstream equivalent to the
+  synthesised netlist on random designs, and what that cannot see.
 - [hand-written-tables.md](hand-written-tables.md): which Apicula tables have a
   vendor source, and what each `logicinfo` table is for.
 
