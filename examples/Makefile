@@ -176,7 +176,7 @@ tangnano9k: \
 	ides4-tangnano9k.fs ivideo-tangnano9k.fs ides8-tangnano9k.fs ides10-tangnano9k.fs \
 	oser10-elvds-tangnano9k.fs femto-riscv-memtest-tangnano9k.fs \
 	femto-riscv-15-tangnano9k.fs femto-riscv-16-tangnano9k.fs femto-riscv-18-tangnano9k.fs \
-	hil-userflash-tangnano9k.fs i3c-tangnano9k.fs mipi-tangnano9k.fs mipi-out-tangnano9k.fs \
+	hil-userflash-tangnano9k.fs i3c-tangnano9k.fs mipi-out-tangnano9k.fs \
 	femto-riscv-18-test-tangnano9k.fs \
 	ioregs-tangnano9k.fs \
 	$(HIL_BATCHES_tangnano9k:%=hil-%-tangnano9k.fs)
@@ -506,6 +506,9 @@ emcu-%-tangnano4k.fs: emcu-%-tangnano4k.json
 %-tangnano4k.json: %-tangnano4k-synth.json tangnano4k.cst
 	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW1NSR-LV4CQN48PC7/I6 --vopt cst=tangnano4k.cst
 
+mipi-out-tangnano4k.json: mipi-out-tangnano4k-synth.json tangnano4k-mipi-out.cst
+	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW1NSR-LV4CQN48PC7/I6 --vopt cst=tangnano4k-mipi-out.cst
+
 %-tangnano4k-synth.json: %.v
 	$(YOSYS) -D LEDS_NR=6 -D OSC_TYPE_OSCZ -D INV_BTN=0 -D FORCE_BRAM -D CPU_FREQ=27 -D BAUD_RATE=115200 -D NUM_HCLK=2 -D RISCV_MEM_16K -p "read_verilog $^; synth_gowin -nolutram -nowidelut -json $@ ${YOSYS_FLAGS}"
 
@@ -547,6 +550,9 @@ dvi-example-tangnano9k-synth.json: DVI/dvi-example.v DVI/dvi_sync.v DVI/dvi_top.
 
 %-szfpga.json: %-szfpga-synth.json szfpga.cst
 	$(NEXTPNR) ${NEXTPNR_FLAGS} --seed=3 --json $< --write $@ --device GW1NR-LV9LQ144PC6/I5 --vopt family=GW1N-9 --vopt cst=szfpga.cst
+
+oddr-elvds-szfpga.json: oddr-elvds-szfpga-synth.json szfpga-oddr-elvds.cst
+	$(NEXTPNR) ${NEXTPNR_FLAGS} --seed=3 --json $< --write $@ --device GW1NR-LV9LQ144PC6/I5 --vopt family=GW1N-9 --vopt cst=szfpga-oddr-elvds.cst
 
 %-szfpga-synth.json: %.v
 	$(YOSYS) -D LEDS_NR=4 -D OSC_TYPE_OSC -D INV_BTN=0 -D CPU_FREQ=50 -D BAUD_RATE=115200 -D NUM_HCLK=5 -p "read_verilog $^; synth_gowin -json $@ ${YOSYS_FLAGS}"

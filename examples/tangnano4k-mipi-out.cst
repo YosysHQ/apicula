@@ -1,0 +1,28 @@
+//Part Number: GW1NSR-LV4CQN48PC7/I6
+// tangnano4k.cst for mipi-out: its LEDs share bank 2 with the MIPI_OBUF, which needs 1.2 V
+
+IO_LOC    "clk" 45;
+IO_PORT   "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+CLOCK_LOC "clk" BUFG;
+IO_LOC  "key_i" 15;
+IO_PORT "key_i" PULL_MODE=UP IO_TYPE=LVCMOS18;
+IO_LOC  "rst_i" 14;
+IO_PORT "rst_i" PULL_MODE=UP IO_TYPE=LVCMOS18;
+
+IO_LOC  "led[0]" 27;
+IO_PORT "led[0]" IO_TYPE=LVCMOS12;
+IO_LOC  "led[1]" 28;
+IO_PORT "led[1]" IO_TYPE=LVCMOS12;
+IO_LOC  "led[2]" 29;
+IO_PORT "led[2]" IO_TYPE=LVCMOS12;
+IO_LOC  "led[3]" 30;
+IO_PORT "led[3]" IO_TYPE=LVCMOS12;
+IO_LOC  "led[4]" 31;
+IO_PORT "led[4]" IO_TYPE=LVCMOS12;
+IO_LOC  "led[5]" 32;
+IO_PORT "led[5]" IO_TYPE=LVCMOS12;
+
+IO_LOC  "mipi_out[0]" 35;
+IO_PORT "mipi_out[0]" IO_TYPE=MIPI;
+IO_LOC  "mipi_out[1]" 34;
+IO_PORT "mipi_out[1]" IO_TYPE=MIPI;
