@@ -23,9 +23,31 @@ def design(lut_init='16\'h8000', loc='R2C2[0][A]'):
     return mod, cst
 
 
-def key(*, mod_args={}, iob_regs=(), part='GW1NR-LV9QN88PC6/I5', ide='ide-a'):
+VENDOR_DEVICE, PART, _ = tiled_fuzzer.DEVICES['GW1N-9C']
+
+
+def key(*, mod_args={}, iob_regs=(), part=PART, ide='ide-a'):
     mod, cst = design(**mod_args)
-    return tiled_fuzzer.vendor_key(tiled_fuzzer.vendor_pnr(mod, cst, 'GW1N-9C', part, iob_regs), ide)
+    return tiled_fuzzer.vendor_key(tiled_fuzzer.vendor_pnr(mod, cst, VENDOR_DEVICE, part, iob_regs), ide)
+
+
+# impl/pnr/top.log of a vendor rejection (IDE 1.9.10.03, GW2A-18C IDES8_MEM)
+REJECTION_LOG = '''\
+Reading netlist file: "{w}/top.v"
+Parsing netlist file "{w}/top.v" completed
+WARN  (PA1000) : Dangling net 'inst0_IDES8_MEM_D' in module 'top' has no source instance
+WARN  (PA1000) : Dangling net 'inst0_IDES8_MEM_CALIB' in module 'top' has no source instance
+Processing netlist completed
+Reading constraint file: "{w}/top.cst"
+Physical Constraint parsed completed
+Running placement......
+ERROR  (PR2060) : The connection between instance 'harness_ib_clk' and instance 'inst0_IDES8_MEM' is incorrect
+Generate file "{w}/impl/pnr/top.pin.html" completed
+Generate file "{w}/impl/pnr/top.rpt.html" completed
+Generate file "{w}/impl/pnr/top.rpt.txt" completed
+Tue Dec  1 10:31:11 2026
+
+'''
 
 
 class TestVendorKey(unittest.TestCase):
@@ -50,6 +72,16 @@ class TestVendorKey(unittest.TestCase):
             with open(os.path.join(b, 'impl/pnr/top.log')) as f:
                 self.assertEqual(f.read(), f'Reading netlist file: "{b}/top.v"\n')
             self.assertFalse(tiled_fuzzer.restore_vendor(cache, 'missing', b))
+
+    def test_only_answers_are_cached(self):
+        # a rejection is an answer about the design; a run that left nothing
+        # (a licence refusal, a full disk, a missing gw_sh) is not
+        with tempfile.TemporaryDirectory() as w:
+            self.assertFalse(tiled_fuzzer.cacheable(w))
+            os.makedirs(os.path.join(w, 'impl/pnr'))
+            with open(os.path.join(w, 'impl/pnr/top.log'), 'w') as f:
+                f.write(REJECTION_LOG.format(w=w))
+            self.assertTrue(tiled_fuzzer.cacheable(w))
 
 
 if __name__ == '__main__':
