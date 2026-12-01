@@ -506,6 +506,9 @@ emcu-%-tangnano4k.fs: emcu-%-tangnano4k.json
 %-tangnano4k.json: %-tangnano4k-synth.json tangnano4k.cst
 	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW1NSR-LV4CQN48PC7/I6 --vopt cst=tangnano4k.cst
 
+mipi-out-tangnano4k.json: mipi-out-tangnano4k-synth.json tangnano4k-mipi-out.cst
+	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW1NSR-LV4CQN48PC7/I6 --vopt cst=tangnano4k-mipi-out.cst
+
 %-tangnano4k-synth.json: %.v
 	$(YOSYS) -D LEDS_NR=6 -D OSC_TYPE_OSCZ -D INV_BTN=0 -D FORCE_BRAM -D CPU_FREQ=27 -D BAUD_RATE=115200 -D NUM_HCLK=2 -D RISCV_MEM_16K -p "read_verilog $^; synth_gowin -nolutram -nowidelut -json $@ ${YOSYS_FLAGS}"
 
