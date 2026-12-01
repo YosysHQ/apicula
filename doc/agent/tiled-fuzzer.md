@@ -39,10 +39,8 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   - GW5A output `ODMUX`/`DRIVE` rows (check `fuse_cell_offset` first).
 - **I/O logic:** `ODDR` `OUTMODE`; GW5A-25A `FCLKSEL*` and a standalone
   `IODELAY` without its `INDEL`/`IDEL_*` rows and with LSR mux rows the vendor
-  leaves off. A flip-flop packed into I/O logic (`IOB_IREG`/`IOB_OREG`/
-  `IOB_IOREG`, #668) lacks the `CLKIMUX`/`CLKOMUX`, `SRMODE`, CE mux,
-  `OUTMODE=OREG` and register mode rows (on GW5A-25A also `IREG_REGSET`/
-  `OREG_REGSET` and IOB rows), and sets LSR mux rows the vendor leaves off.
+  leaves off. With a flip-flop packed into I/O logic (`IOB_IREG`/`IOB_OREG`/
+  `IOB_IOREG`) on GW5A-25A, IOB rows differ (#687).
   Fixed: on GW5 the B-site
   cells are in the IOBB `fuse_cell_offset` tile (see `gw5-devices.md`). Fixed:
   on GW5 the LSR mux
@@ -337,7 +335,11 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
   nextpnr with the matching `--vopt`. Both tools pack each such flip-flop into
   the pad's I/O logic and no other case's (measured on GW1N-9C, GW2A-18C and
   GW5A-25A), so the fuses are compared at the `IOLOGIC` bel. The register's Q
-  of `IOB_IREG` is left unconnected; both tools still pack it.
+  of `IOB_IREG` is left unconnected; both tools still pack it. Its params are
+  `TYPE`, `INIT`, and `CE` and `LSR`: what drives the CE and the set/reset
+  port, if the type has one: a pin (`SIG`, the default), `GND` or `VCC` (from
+  `GND`/`VCC` cells). The vendor accepts all of them. The clock is always a
+  pin: `gowin_pack` rejects a constant clock on such a register.
 - **I/O standards.** A single-ended buffer may omit `IO_TYPE`; the vendor then
   uses LVCMOS18 on GW1N/GW2A and LVCMOS33 on GW5A (read from its
   `top.io.cst` with an `OBUF` on GW1N-9C, GW2A-18C and GW5A-25A), and the
@@ -469,17 +471,49 @@ cases". Measured with IDE 1.9.10.03, nextpnr b4faf934 and master e6dc4a6,
 through the fuzzer's own flow (`--replay` or `run_batch`) unless marked
 inferred.
 
-### IOB registers (#668)
+### IOB registers (#668, #687)
 
 - On GW1N-9C, GW2A-18C and GW5A-25A, with DFF, DFFR, DFFRE, DFFNCE, DFFPE and
-  DFFNS, both tools pack the flip-flop into the same IOLOGIC. Apicula lacks
-  `CLKIMUX`/`CLKOMUX=ENABLE`, `SRMODE=LSR_OVER_CE`, `CEIMUX_1`/`CEOMUX_1`,
-  `OUTMODE=OREG`, `OREG_REGSET` and the `*_INREGMODE`/`OUTREGMODE` rows, and
-  sets a stray `LSRxMUX_0`. No vendor DRC fired.
+  DFFNS, both tools pack the flip-flop into the same IOLOGIC. No vendor DRC
+  fired.
+- Its IOLOGIC rows come from `Device.iob_reg_attrs`, after the helpers that
+  every family's `fusegenMem::set*IolAttrInIologic` calls (IDE 1.9.10.03):
+  `initIolAttr @0x308d1fe` (defaults), `setIolRegSet @0x308f86c` with
+  `getRegAttrByType @0x308ef54` (register mode, clock polarity, `REGSET`,
+  `SRMODE`, `OUTMODE=OREG`), `setIolCemux @0x308d30e`, `setIolClkmux
+  @0x308da72` and `setIolLsrmux @0x308e660`. The input and output registers
+  are separate cells; each also emits the defaults of the side it doesn't own.
+  No positive row in the IOLOGIC table is keyed on a default; the only rows on
+  one are the negated `!LSRIMUX_0=0`/`!LSROMUX_0=0` (GW1N-9C and GW2A-18C
+  (25,25)/(26,26), GW5A-25A (0,65)/(0,82)), which only the owning cell sets,
+  when it clears its side's default as the vendor does. So the union of the
+  two cells' fuses equals the vendor's. A `TREG` (output enable register) is
+  rejected: it has no fuzzer case yet.
+- CE and set/reset sources: `setIolCemux` sets `CE<I|O>MUX_1=1` for no CE or
+  VCC, `=0` for GND, and `CEIOMUX_CE=SIG` for a signal; `setIolLsrmux` keeps
+  `LSR<I|O>MUX_0=0` for none or GND, clears it for VCC or a signal, and sets
+  `LSRMUX_LSR=SIG` for a signal. All of them come out `ok` on GW1N-9C and
+  GW2A-18C (`-n 100 --seed 4`: 252 ok, 84 with a constant on a port the type
+  has, every CE × LSR combination). Reading constants as signals makes the 57
+  cases with CE=VCC or LSR=GND mismatch; CE=GND and LSR=VCC set the same
+  IOLOGIC fuses as a signal (`CE<I|O>MUX_1=0` and `LSRMUX_LSR=SIG` have no
+  row), so only the routed constant tells them apart.
+- A constant clock is rejected (`setIolClkmux` has its own rows for it, never
+  fuzzed); keep such a register out of the I/O logic with `(* NOIOBFF *)` on
+  its I/O buffer, or without `*_in_iob`.
+- Before #668 was fixed, Apicula lacked `CLKIMUX`/`CLKOMUX=ENABLE`,
+  `SRMODE=LSR_OVER_CE`, `CEIMUX_1`/`CEOMUX_1`, `OUTMODE=OREG`, `OREG_REGSET`
+  and the `*_INREGMODE`/`OUTREGMODE` rows, and set a stray `LSRxMUX_0`.
+- On GW5A-25A the IOLOGIC rows now match, but the IOB `PULLMODE`, `SLEWRATE`,
+  `IOB_UNKNOWN67` (`INCKSELMUX`) and input `IO_TYPE`/`HYSTERESIS`/`PADDI` rows
+  of the register's pad and of the harness inputs differ (as for GW5A
+  `IO_BANK` cases), cases near the top-left bank also differ in undecoded
+  corner-tile R1C1 bits (the same with master's `gowin_pack`), and on the
+  Primer 25K the packed input register still reads 0 (#687, cause untraced).
 - nextpnr's `ioreg_in_iob` packs only IOBUFs, `ireg_in_iob` only IBUFs and
   `oreg_in_iob` only OBUFs; the vendor's options pack the same way, so they
   are passed for the whole design.
-- KNOWN: `IOB_IREG|IOB_OREG|IOB_IOREG`, all devices → #668.
+- KNOWN: `IOB_IREG|IOB_OREG|IOB_IOREG`, GW5A → #687.
 
 ### Reject agreement (#409, #433, #622)
 

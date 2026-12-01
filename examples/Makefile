@@ -9,7 +9,7 @@ ioregs-%.json: NEXTPNR_FLAGS += --vopt ireg_in_iob --vopt oreg_in_iob
 # Hardware-in-the-loop batches, see the HIL section below. The DSP tests do
 # not fit in one batch, and nextpnr places far fewer of them together than the
 # DSP macros would hold (GW1N-9 has 5, GW2A-18 12). These were found by trying.
-HIL_BATCH_gw1n9-a := latch dsp-multalu36x18 dsp-multalu18x18
+HIL_BATCH_gw1n9-a := latch dsp-multalu36x18 dsp-multalu18x18 iob-ireg
 HIL_BATCH_gw1n9-b := dsp-mult36x36 dsp-multaddalu18x18
 HIL_BATCH_gw1n9-c := dsp-alu54d dsp-mult18x18
 HIL_BATCH_gw1n9-d := dsp-padd18 dsp-mult9x9
@@ -27,10 +27,9 @@ HIL_BATCHES_tangnano9k := gw1n9-a gw1n9-b gw1n9-c gw1n9-d gw1n9-e \
 	gw1n9-clk-a gw1n9-clk-b gw1n9-bsram-a gw1n9-bsram-b carry-crt
 # Known broken, in no batch; make hil-tangnano9k-broken runs them.
 # dhcen: #648. bsram-sp, bsram-dp16, bsram-sdp: byte enables, #652.
-# iob-ireg: the input register in the pad's I/O logic reads 0, #668.
-HIL_BROKEN_tangnano9k := dhcen bsram-sp bsram-dp16 bsram-sdp iob-ireg
+HIL_BROKEN_tangnano9k := dhcen bsram-sp bsram-dp16 bsram-sdp
 
-HIL_BATCH_gw2a-a := latch dsp-mult36x36 dsp-multalu36x18 dsp-multalu18x18 dsp-multaddalu18x18
+HIL_BATCH_gw2a-a := latch dsp-mult36x36 dsp-multalu36x18 dsp-multalu18x18 dsp-multaddalu18x18 iob-ireg
 HIL_BATCH_gw2a-b := dsp-alu54d dsp-mult9x9 dsp-padd9 dsp-padd18
 # Alone, so its SOA chain starts inside a DSP macro: on GW2A the cascade from
 # the first multiplier breaks when nextpnr puts it across a macro boundary.
@@ -45,9 +44,7 @@ HIL_BATCHES_tangnano20k := gw2a-a gw2a-b gw2a-c gw2a-clk-a gw2a-clk-b gw2a-clk-c
 # Known broken, in no batch; make hil-tangnano20k-broken runs them.
 # bsram-sdp: SDPX9B byte enables fail at some BSRAM sites, #647.
 # *-bugs: the BSRAM failures of #649; bsram-dp-bugs crashes nextpnr, #650.
-# iob-ireg: the input register in the pad's I/O logic reads 0, #668.
-HIL_BROKEN_tangnano20k := bsram-sdp bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs \
-	iob-ireg
+HIL_BROKEN_tangnano20k := bsram-sdp bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs
 
 HIL_BATCH_gw5a-a := latch lut8 alu rom16 big-shift osc io-readback io-ddr
 # gw5a-a without the I/O tests: only the Primer 25K's CST places their pads.
@@ -65,7 +62,7 @@ HIL_BATCH_gw5a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp bsram-
 HIL_BATCH_gw5a-dsp := dsp-mult12x12 dsp-multaddalu12x12 dsp-multalu27x18 dsp-mult27x36 dsp-casisel
 HIL_BATCHES_primer25k := gw5a-a gw5a-clk-a gw5a-clk-b gw5a-clk-c gw5a-bsram gw5a-dsp carry-crt
 # Known broken, in no batch; make hil-primer25k-broken runs them.
-# iob-ireg: the input register in the pad's I/O logic reads 0, as in #668.
+# iob-ireg: the input register in the pad's I/O logic reads 0, #687.
 # io-ser4: OSER4 -> IDES4 on one pad returns no data, #680.
 # io-startup: pads read wrong for ~10k clocks after start-up, #681.
 HIL_BROKEN_primer25k := iob-ireg io-ser4 io-startup

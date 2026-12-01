@@ -370,10 +370,12 @@ class Primitives:
         xml = os.path.join(gowinhome, gowin_primitives.XML_PATHS[family(device)])
         self.spec = gowin_primitives.load(xml)
         self.device, self.vendor_device = device, vendor_device
-        # IOB_* params: the flip-flop's TYPE (cell name) and INIT
+        # IOB_* params: the flip-flop's TYPE (cell name) and INIT, and what drives
+        # its CE and set/reset port (CE, LSR): a pin or a constant
         types = [t for t in DFFS if t in self.spec and t not in UNAVAILABLE.get(device, ())]
+        source = {'type': 'source', 'kind': 'enum', 'values': ['SIG', 'GND', 'VCC'], 'default': 'SIG'}
         params = {'TYPE': {'type': 'cell', 'kind': 'enum', 'values': types, 'default': types[0]},
-                  'INIT': self.spec[types[0]]['params']['INIT']}
+                  'INIT': self.spec[types[0]]['params']['INIT'], 'CE': source, 'LSR': source}
         self.spec.update({prim: {'ports': {}, 'params': params} for prim in IOB_REGS})
         self.spec['IO_BANK'] = {'ports': {}, 'params': {}}
 

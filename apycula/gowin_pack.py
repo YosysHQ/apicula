@@ -2397,9 +2397,73 @@ class Device:
         av = self.set_iologic_attrvals(iol_bel, attr_vals)
         return self.get_iologic_fuses(iol_bel.x, iol_bel.y, iol_bel.idx_str, av)
 
+    def iob_reg_attrs(self, cell: CellDesc) -> list[AttrVal]:
+        """ Attributes of a flip-flop nextpnr packed into the I/O logic (HAS_REG),
+        after fusegenMem::setBeforeGW5ATIolAttrInIologic @0x3086ef6 and its GW5A
+        siblings @0x3084010, @0x3084522 (IDE 1.9.10.03), which all call the same
+        helpers. The input and output registers live in separate cells; each also
+        emits the defaults for the side it doesn't own. No positive fuse row is
+        keyed on a default; the only rows on one are the negated !LSRIMUX_0 and
+        !LSROMUX_0, which only the owning cell sets, when it clears its side's
+        default as the vendor does. So the union of the two cells' fuses is the
+        vendor's.
+        """
+        if 'HAS_REG' not in cell.attrs:
+            return []
+        if 'TREG_TYPE' in cell.attrs:
+            raise Exception(f"{cell.name}: an output enable register in the I/O logic is not supported")
+        # fusegenMem::initIolAttr @0x308d1fe: 5 of its 11 defaults; GSR, CEMUX_CE,
+        # CLKMUX_CLK, LSRMUX_LSR, UPDATE and TSHX have no row at their default
+        attrs = {'CLKIMUX_1': '1', 'CLKOMUX_1': '1', 'LSRIMUX_0': '0', 'LSROMUX_0': '0', 'TSMUX_1': '1'}
+
+        def source(port):
+            bits = cell.connections.get(port)
+            if not bits:
+                return None
+            if self.pnr.is_gnd_net(bits[0]):
+                return 'GND'
+            if self.pnr.is_vcc_net(bits[0]):
+                return 'VCC'
+            # no inverted source (getPinSrcType 3, *MUX_CE/LSR=INV): nextpnr never marks pins inverted
+            return 'SIG'
+
+        for reg, side, mode in (('IREG', 'I', 'IREG_INREGMODE'), ('OREG', 'O', 'OREG_OUTREGMODE')):
+            typ = cell.attrs.get(f'{reg}_TYPE')
+            if typ is None:
+                continue
+            # fusegenMem::setIolRegSet @0x308f86c, getRegAttrByType @0x308ef54
+            attrs[mode] = 'FF'
+            attrs[f'CLK{side}MUX_CLK'] = 'INV' if typ.startswith('DFFN') else 'SIG'
+            # DFF[N][S|R|P|C][E]: the set/reset letter, or F for a plain DFF/DFFN
+            kind = typ.removesuffix('E')[-1]
+            attrs[f'{reg}_REGSET'] = 'SET' if kind in 'PS' else 'RESET'
+            if kind in 'RS':
+                attrs['SRMODE'] = 'LSR_OVER_CE'
+            if side == 'O':
+                attrs['OUTMODE'] = 'OREG'
+            # fusegenMem::setIolCemux @0x308d30e
+            ce = source('CE')
+            if ce == 'SIG':
+                attrs['CEIOMUX_CE'] = 'SIG'
+            else:
+                attrs[f'CE{side}MUX_1'] = '0' if ce == 'GND' else '1'
+            # fusegenMem::setIolClkmux @0x308da72
+            if source('CLK') != 'SIG':
+                raise Exception(f"{cell.name}: an I/O logic register with a constant clock is not supported; "
+                                "keep it out of the I/O logic with (* NOIOBFF *) on its I/O buffer or without *_in_iob")
+            del attrs[f'CLK{side}MUX_1']
+            attrs[f'CLK{side}MUX'] = 'ENABLE'  # its OUTCLK=ENABLE is left out: no OUTCLK row exists
+            # fusegenMem::setIolLsrmux @0x308e660
+            lsr = next((source(p) for p in ('SET', 'RESET', 'PRESET', 'CLEAR') if p in cell.connections), None)
+            if lsr in ('VCC', 'SIG'):
+                del attrs[f'LSR{side}MUX_0']
+            if lsr == 'SIG':
+                attrs['LSRMUX_LSR'] = 'SIG'
+        return [AttrVal(a, v) for a, v in attrs.items()]
+
     def get_IOLOGICI_EMPTY_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
-        attr_vals = self.common_iologic_handler(iol_bel)
+        attr_vals = self.common_iologic_handler(iol_bel) + self.iob_reg_attrs(bel.cell)
         # A standalone input IODELAY gets fusegenMem::initIolAttr's defaults, as
         # measured on GW1N-9C and GW2A-18C vendor bitstreams. GW5A keeps its old rows.
         if (not chipdb.is_GW5_family(self.device_name)
@@ -2412,7 +2476,7 @@ class Device:
 
     def get_IOLOGICO_EMPTY_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         iol_bel = self.make_IologicBelDesc(bel)
-        attr_vals = self.common_iologic_handler(iol_bel)
+        attr_vals = self.common_iologic_handler(iol_bel) + self.iob_reg_attrs(bel.cell)
 
         av = self.set_iologic_attrvals(iol_bel, attr_vals)
         return self.get_iologic_fuses(iol_bel.x, iol_bel.y, iol_bel.idx_str, av)
