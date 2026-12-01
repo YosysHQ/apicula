@@ -942,8 +942,9 @@ class BankDesc:
                         raise Exception(f"LVDS bel X{bel.x}Y{bel.y}/IOB{bel.idx_str} must have IO_TYPE.")
                 else:
                     io_type = bel.cell.attrs['IO_TYPE']
-                if bel.is_mipi_out():
-                    # measured: the IDE keeps a MIPI output bank at 1.2 V (GW1N-9C)
+                if bel.is_mipi():
+                    # measured: the IDE keeps a MIPI_OBUF bank at 1.2 V (GW1N-9C). MIPI inputs keep the
+                    # 1.2 V they had, unmeasured: nextpnr rejects the pins the vendor picks for them
                     self.lvds_BANK_VCCIO = '1.2'
                 else:
                     self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
