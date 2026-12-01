@@ -74,7 +74,7 @@ states.
 A failure reports, for each differing point: the gold register or port with its
 RTL `src`, the gate's tile, the input vector, and the undriven gate wires in its
 cone, each with its class or `unclassed`. `gaps()` sorts the undriven wires
-into #585's four classes and two of #685's:
+into #585's four classes and one of #685's:
 
 - long wires and the clock network, by name (`LT`/`LBO`/`LB`; `SPINE`, `GT`,
   `GB`, `GBO`): unpack decodes the tap onto a long wire (`LT<-A6`) but not its
@@ -270,7 +270,7 @@ Known issues also hide bugs behind them until they are fixed:
   chipdb changes (yrabbit's condition in #585).
 - #288: unpack's `ALU` port list vs Yosys' `cells_sim.v`.
 - #668: IOLOGIC register fuses in `gowin_pack`.
-- #685: the four gowin_unpack gaps above, which keep every GW5A-25A design
+- #685: the three gowin_unpack gaps above, which keep every GW5A-25A design
   from proving; each fix drops its kind from the xfail reasons.
 - `node-alias` frees both an alias and its root wire. It could free an alias
   only if no cell drives it, and a root only if a cell output drives one of its
