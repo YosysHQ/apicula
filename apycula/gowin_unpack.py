@@ -1363,6 +1363,24 @@ def fix_plls(db, mod):
         mod.wires.update(pll.portmap.values())
         fix_pll_ports(pll)
 
+# The ALU primitive has no I2, but its LUT reads C, and computes the ALU_MODE
+# function only with C tied high. The vendor routes VCC to C on every ALU
+# except mode 9 (PLACEROUTE::RouteCommon::routeVccForOneAlu @0x28823b4, called
+# from routeVccForAlu @0x288107c, IDE 1.9.10.03); nextpnr ties it to
+# $PACKER_VCC. Drop I2 where C resolves to VCC; otherwise keep it, so the
+# netlist fails to elaborate rather than computing the wrong function.
+# Modes 0 and 9 keep I2 even then: their port maps above don't match the LUT
+# bits yet (0: inputs swapped; 9: C=1 computes (A&B)^D, and I3 isn't connected).
+def fix_alus(mod):
+    drivers = dict(mod.assigns)
+    for alu in [p for p in mod.primitives.values() if p.typ == 'ALU']:
+        net, seen = alu.portmap['I2'], set()
+        while net in drivers and net not in seen:
+            seen.add(net)
+            net = drivers[net]
+        if net == "1'b1" and alu.params['ALU_MODE'] in ('2', '3', '4', '6', '7', '8'):
+            del alu.portmap['I2']
+
 def main():
     pil_available = True
     try:
@@ -1476,6 +1494,7 @@ def main():
         tile2verilog(row, col, bels, pips, clock_pips, mod, cst, db)
 
     fix_plls(db, mod)
+    fix_alus(mod)
 
     with open(args.output, 'w') as f:
         mod.write(f)

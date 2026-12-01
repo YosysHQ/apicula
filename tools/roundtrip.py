@@ -19,9 +19,8 @@ the *reg_in_iob options), gowin_pack and gowin_unpack. Then:
 A differing point is classified (see classify()): `unpack-gap` when its value
 on the unpacked side depends on an undriven net of one of #585's classes
 (gaps()), `lost-iob-reg` when the gold side reads a register that nextpnr
-packed into a pad's I/O logic and the bitstream has no register for. An
-unpacked ALU with an I2 port is recorded as `alu-i2` (#288) and checked
-without it, and a buffer unpacked as an ELVDS pair as `iobuf-elvds` (#672),
+packed into a pad's I/O logic and the bitstream has no register for. A
+buffer unpacked as an ELVDS pair is recorded as `iobuf-elvds` (#672) and
 checked on its own pad's wires. Classified points are dropped and the miter
 rerun, so a known gap in one point cannot hide a miscompute in another. The
 design is in doc/agent/roundtrip.md.
@@ -731,11 +730,6 @@ def check(device, workdir, mutate=None):
     cut = Cut(device, gold, gate, load('pnr.json'), tiles)
     luts = sorted(n for n, c in gate['cells'].items() if re.fullmatch(r'LUT[1-4]', c['type']))
     res = {'problems': [{'kind': k, 'text': t} for k, t in cut.problems], 'points': [], 'luts': len(luts)}
-    # #288: gowin_unpack gives ALU an I2 port, which Yosys' ALU does not have.
-    # Drop it, so that the rest of the design is still checked.
-    i2 = [n for n, c in gate['cells'].items() if c['type'] == 'ALU' and c['connections'].pop('I2', None)]
-    if i2:
-        res['problems'].append({'kind': 'alu-i2', 'text': f'{len(i2)} ALUs with an I2 port, as {i2[0]}'})
     if mutate is not None:
         # a control: invert LUT number `mutate`, and the check must fail
         params = gate['cells'][luts[mutate]]['parameters']

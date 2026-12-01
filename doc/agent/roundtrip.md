@@ -131,7 +131,6 @@ its `KNOWN` map:
 | kind | signature | issue |
 |---|---|---|
 | `unpack-gap` | the point's gate value depends on undriven wires of #585's classes | #585 |
-| `alu-i2` | an unpacked `ALU` has an `I2` port, which Yosys' `ALU` lacks | #288 |
 | `lost-iob-reg` | the gold register nextpnr packed into a pad's IOLOGIC (`IREG_TYPE`/`OREG_TYPE`/`TREG_TYPE` of its kind, on its Q or D net) has no counterpart | #668 |
 | `iobuf-elvds` | a buffer on either pad of a tile whose IOBB fuse table has a key that is `IOBUF_MIPI_LP=ENABLE` alone (every top-row I/O tile of GW1N-9C) has no twin, and the tile unpacks as one `ELVDS_<type>` on pad A | #672 |
 | `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel, and its slice's `CLS` fuses, parsed as unpack parses them, have `MODE_5A_<k%2>=ALU` and not `MODE=ALU` (the GW5A encoding, which unpack doesn't read). A missing ALU whose slice has no such fuse is unexplained | #685 |
@@ -139,11 +138,15 @@ its `KNOWN` map:
 | `dff-control` | the point's gate value depends on a DFF control wire no pip drives | #685 |
 | `unbonded-pad` | the unpacked netlist has an output buffer on a pad the package doesn't bond (GW5A-25A's IOB65B, set in every bitstream, the IDE's too) | #685 |
 
-For #288 the checker drops `I2` and records the problem, so the rest of the
-design is still checked rather than stopping at an elaboration error. For
-#672 it drops the tile's ELVDS cell and checks each buffer, on either pad, on
-its own pad's wires (the `IOBA` or `IOBB` bel's port map). With buffers on
-both pads, the one ELVDS cell sits on pad A's wires and stands for both.
+For #672 the checker drops the tile's ELVDS cell and checks each buffer, on
+either pad, on its own pad's wires (the `IOBA` or `IOBB` bel's port map). With
+buffers on both pads, the one ELVDS cell sits on pad A's wires and stands for
+both.
+
+An unpacked `ALU` keeps an `I2` port only when its slice's C input does not
+resolve to VCC (#288). Yosys' `ALU` has no such port, so the design then fails
+to elaborate, and the round trip fails hard: a pack that stops tying C high
+is caught that way.
 
 Anything else fails hard, even while those issues are open. Each group run also
 runs a mutation control on the first design, in index order, that proves: it
@@ -215,8 +218,8 @@ hold time otherwise.
 
 "All gaps fixed" used mfatgg's `unpack_full.py`. Every master failure had an
 undriven gate wire in the cone of each differing point; no miscompute was found.
-On GW1N-9C, 9 of 20 designs did not elaborate because of #288; the counts above
-strip `I2` to see past it.
+On GW1N-9C, 9 of 20 designs did not elaborate because of #288 (since fixed);
+the counts above stripped `I2` to see past it.
 
 - **#668** reproduces with nextpnr main: the issue's own design on GW2A-18C, and
   a one-register design on GW1N-9C with `ireg_in_iob`. The register has no
@@ -272,7 +275,6 @@ Known issues also hide bugs behind them until they are fixed:
 - Unpack-only fixes for the four #585 gaps (clock aliases, long wires, empty
   tiles, alone-node fuses), one PR each, each flipping its xfail. No pack or
   chipdb changes (yrabbit's condition in #585).
-- #288: unpack's `ALU` port list vs Yosys' `cells_sim.v`.
 - #668: IOLOGIC register fuses in `gowin_pack`.
 - #685: the four gowin_unpack gaps above, which keep every GW5A-25A design
   from proving; each fix drops its kind from the xfail reasons.
