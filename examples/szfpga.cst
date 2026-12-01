@@ -11,11 +11,6 @@ IO_LOC "led[0]" 29;
 IO_LOC "led[1]" 30;
 IO_LOC "led[2]" 32;
 IO_LOC "led[3]" 34;
-// bank 2 holds the LVDS pairs too, which need 2.5 V
-IO_PORT "led[0]" IO_TYPE=LVCMOS25;
-IO_PORT "led[1]" IO_TYPE=LVCMOS25;
-IO_PORT "led[2]" IO_TYPE=LVCMOS25;
-IO_PORT "led[3]" IO_TYPE=LVCMOS25;
 
 // fake
 IO_LOC "led[4]" 71;

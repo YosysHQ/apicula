@@ -63,7 +63,9 @@ KNOWN = [
      'SLEWRATE and IOB_UNKNOWN67 rows (replayed on GW5A-25A with LVCMOS33 buffers)'),
     ('(TLVDS|ELVDS)_(IBUF|OBUF|TBUF|IOBUF)', ALL, any_params,
      'differential I/O: placement on true LVDS pins; the unpacker reads TLVDS_OBUF/IOBUF as TLVDS_TBUF; '
-     'TLVDS_TBUF IOB TSMUX/ODMUX rows; ELVDS IOB DRIVE/OPENDRAIN rows; TLVDS_IBUF bank rows; GW5A rows'),
+     'TLVDS_TBUF IOB TSMUX/ODMUX rows; ELVDS IOB DRIVE/OPENDRAIN rows; TLVDS_IBUF/ELVDS_IBUF bank rows; bank rows of '
+     'standards other than LVDS25, as on master (TLVDS RSDS/MINILVDS IO_TYPE=…&DIFFDRIVE=2.0, TLVDS LVPECL33 '
+     '…&BANK_VCCIO=2.5, ELVDS SSTL*D/LVPECL33E IO_TYPE=BLVDS25&IO_BANK); GW5A rows'),
     ('IDDR|IDDRC|ODDR|ODDRC', ALL, any_params,
      'I/O logic: IDDR/IDDRC and ODDR/ODDRC unpack as each other; ODDR OUTMODE; on GW5A-25A, FCLKSEL, IOB and '
      'HCLK TO_IHCLK rows'),

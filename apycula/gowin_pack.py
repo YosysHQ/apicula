@@ -852,6 +852,8 @@ class BankDesc:
         # if have LVDS outputs when BANK_VCCIO must be >= this
         self.lvds_BANK_VCCIO = None
         self.lvds_io_type = None
+        # MIPI needs BANK_VCCIO to equal lvds_BANK_VCCIO, not merely reach it
+        self.has_mipi = False
         self.attrs = {}
         self.bels = []
         # For diagnostic messages, we record the I/O pin that caused a voltage to be applied to the bank.
@@ -943,9 +945,10 @@ class BankDesc:
                 else:
                     io_type = bel.cell.attrs['IO_TYPE']
                 if bel.is_mipi():
-                    # measured: the IDE keeps a MIPI_OBUF bank at 1.2 V (GW1N-9C). MIPI inputs keep the
-                    # 1.2 V they had, unmeasured: nextpnr rejects the pins the vendor picks for them
+                    # measured on GW1N-9C: the IDE puts MIPI_IBUF and MIPI_OBUF only in a bank at
+                    # exactly 1.2 V, and refuses (CT1136) any other single-ended output there
                     self.lvds_BANK_VCCIO = '1.2'
+                    self.has_mipi = True
                 else:
                     self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
                 self.lvds_io_type = io_type
@@ -1814,7 +1817,6 @@ class Device:
                 # set True Lvds output flag
                 if bank_desc.has_true_lvds_outputs:
                     bank_desc.set_attr("LVDS_OUT", "ON")
-                    default_io_type = self.get_default_tlvds_io_type()
                 if not bank_desc.bank_pull_strength:
                     default_pull_strength = self.get_default_pull_strength()
                     bank_desc.set_attr("PULL_STRENGTH", default_pull_strength)
@@ -1822,8 +1824,11 @@ class Device:
                     # BANK_VCCIO wasn't set
                     default_io_type = self.get_default_io_type()
                     bank_desc.set_attr("IO_TYPE", default_io_type)
-                # The IDE picks the lowest VCCIO that every buffer in the bank accepts
-                # (setEachBankVccIoValue @0x1efb200, setBankVccIo @0x1efaf44, IDE 1.9.10.03).
+                # The bank VCCIO comes from the single-ended outputs, else from the LVDS standard, as
+                # measured: 3.3 V with LVCMOS33 outputs, 2.5 V for LVDS25 alone. In the IDE (1.9.10.03)
+                # setBankVccIo @0x1efaf44 takes it first-come from the buffers (skipping I2C, fixed-IO_LOC
+                # and LVCMOS inputs), and setEachBankVccIoValue @0x1efb200 takes the first entry of
+                # getBankVccioSet, whose construction wasn't traced.
                 if not bank_desc.bank_vccio:
                     if bank_desc.has_outputs:
                         bank_desc.set_bank_vccio_by_io_type(bank_desc.io_type)
@@ -1831,13 +1836,17 @@ class Device:
                         bank_desc.force_bank_vccio(bank_desc.lvds_BANK_VCCIO)
                     else:
                         bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
-                # The IDE refuses such a bank too (CT1136) and moves the single-ended pins elsewhere.
-                if bank_desc.has_lvds_outputs and float(bank_desc.bank_vccio) < float(bank_desc.lvds_BANK_VCCIO):
+                # The IDE refuses such a bank too (CT1136) and moves the pins elsewhere.
+                if not bank_desc.has_lvds_outputs:
+                    continue
+                have, need = float(bank_desc.bank_vccio), float(bank_desc.lvds_BANK_VCCIO)
+                if have < need or (bank_desc.has_mipi and have != need):
                     outputs = ', '.join(bel.cell.name for bel in bank_desc.bels
                                         if not bel.is_diff_io() and 'IS_OUTPUT' in bel.flags)
                     io_type = 'LVCMOS' + bank_desc.lvds_BANK_VCCIO.replace('.', '')
-                    raise Exception(f"BANK_VCCIO conflict: bank {bank} is at {bank_desc.bank_vccio} V but its LVDS "
-                                    f"outputs need {bank_desc.lvds_BANK_VCCIO} V. Set IO_TYPE={io_type} on "
+                    kind = 'MIPI buffers' if bank_desc.has_mipi else 'LVDS outputs'
+                    raise Exception(f"BANK_VCCIO conflict: bank {bank} is at {bank_desc.bank_vccio} V but its {kind} "
+                                    f"need {bank_desc.lvds_BANK_VCCIO} V. Set IO_TYPE={io_type} on "
                                     f"{outputs}, or move them to another bank.")
 
     def add_io_to_bank(self, bel: IoBelDesc):
