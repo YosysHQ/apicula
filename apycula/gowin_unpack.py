@@ -1205,20 +1205,21 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
             kind, = flags # DFF only have one flag
             if kind == "RAM": continue
             idx = int(idx)
+            ctl = {p: f"R{row}C{col}_{w}" for p, w in db[dbrow, dbcol].bels[bel].portmap.items()}
             if kind in latchmap:
                 # Latch: gate signal uses CLK physical pin, adds E suffix for clock enable
                 port = latchmap[kind]
                 name = f"R{row}C{col}_DLE_{idx}"
                 latch = codegen.Primitive(kind+"E", name)
-                latch.portmap['CLK'] = f"R{row}C{col}_CLK{idx//2}"
+                latch.portmap['CLK'] = ctl['CLK']
                 if sd:
                     latch.portmap['D'] = f"R{row}C{col}_SEL{idx}"
                 else:
                     latch.portmap['D'] = f"R{row}C{col}_F{idx}"
                 latch.portmap['Q'] = f"R{row}C{col}_Q{idx}"
-                latch.portmap['CE'] = f"R{row}C{col}_CE{idx//2}"
+                latch.portmap['CE'] = ctl['CE']
                 if port:
-                    latch.portmap[port] = f"R{row}C{col}_LSR{idx//2}"
+                    latch.portmap[port] = ctl['LSR']
                 mod.wires.update(latch.portmap.values())
                 mod.primitives[name] = latch
                 cst.cells[name] = (row, col, int(idx) // 2, _sides[int(idx) % 2])
@@ -1226,15 +1227,15 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
                 port = dffmap[kind]
                 name = f"R{row}C{col}_{typ}E_{idx}"
                 dff = codegen.Primitive(kind+"E", name)
-                dff.portmap['CLK'] = f"R{row}C{col}_CLK{idx//2}"
+                dff.portmap['CLK'] = ctl['CLK']
                 if sd:
                     dff.portmap['D'] = f"R{row}C{col}_SEL{idx}"
                 else:
                     dff.portmap['D'] = f"R{row}C{col}_F{idx}"
                 dff.portmap['Q'] = f"R{row}C{col}_Q{idx}"
-                dff.portmap['CE'] = f"R{row}C{col}_CE{idx//2}"
+                dff.portmap['CE'] = ctl['CE']
                 if port:
-                    dff.portmap[port] = f"R{row}C{col}_LSR{idx//2}"
+                    dff.portmap[port] = ctl['LSR']
                 mod.wires.update(dff.portmap.values())
                 mod.primitives[name] = dff
                 cst.cells[name] = (row, col, int(idx) // 2, _sides[int(idx) % 2])

@@ -69,9 +69,9 @@ PIP = re.compile(r'assign (\w+) = (\w+);')
 NAMED_GAPS = {'long wire': re.compile(r'LT\d\d|LBO\d|LB\d\d'),
               'clock': re.compile(r'SPINE\d+|GT[01]0|GBO?\d+')}
 # the kind of failure (classify()) of each class of undriven wire (gaps()):
-# #585's four, and two GW5A-25A shows
+# #585's four, and one GW5A-25A shows
 GAP_KIND = {'long wire': 'unpack-gap', 'clock': 'unpack-gap', 'empty tile': 'unpack-gap',
-            'alone-node': 'unpack-gap', 'node alias': 'node-alias', 'DFF control': 'dff-control'}
+            'alone-node': 'unpack-gap', 'node alias': 'node-alias'}
 DEFINE = re.compile(r'^`define (\w+) (\w+)$', re.M)
 
 
@@ -615,10 +615,7 @@ def gaps(device, workdir, module, tiles):
     - 'node alias': gowin_unpack writes the wires of a Himbaechel node as
       `define aliases of one root wire, but names the alias without the
       backtick in cell ports. Yosys then makes the alias a net of its own,
-      apart from the root: on GW5A-25A, every IOBB port (IOBB_Q6 is R<n>C<c+1>_Q6).
-    - 'DFF control': a CLK, CE or LSR wire of a DFF in the chip database that
-      no pip can drive (GW5A-25A's DFF6/7 on CLK3/CE3/LSR3; nextpnr routes
-      them on CLK2/CE2/LSR2)."""
+      apart from the root: on GW5A-25A, every IOBB port (IOBB_Q6 is R<n>C<c+1>_Q6)."""
     driven = drivers(module).keys() | {b for p in module['ports'].values() if p['direction'] == 'input'
                                        for b in p['bits']}
     used = {b for c in module['cells'].values() for bits in c['connections'].values() for b in bits}
@@ -634,20 +631,10 @@ def gaps(device, workdir, module, tiles):
         wires = sorted((m for m in map(TILE_WIRE.fullmatch, names[b] - pip_dests) if m), key=lambda m: m[0])
         found = [(cls, m[0]) for m in wires for cls, wire in NAMED_GAPS.items() if wire.fullmatch(m[3])]
         found = found or [('node alias', m[0]) for m in wires if m[0] in alias_wires]
-        found = found or [('DFF control', m[0]) for m in wires if dead_control(db, m)]
         if not found and wires:
             found = [(cls, m[0]) for m in wires for cls in [undecoded(db, tiles, m[0])] if cls]
         res[b] = (found or [(None, wires[0][0] if wires else min(names[b], default=f'${b}'))])[0]
     return res
-
-
-def dead_control(db, wire):
-    """Whether tile wire `wire` (a TILE_WIRE match) is the CLK, CE or LSR of
-    a DFF in the chip database, and no pip in its tile drives it."""
-    td = db[int(wire[1]) - 1, int(wire[2]) - 1]
-    return wire[3] not in td.pips and any(
-        wire[3] in (bel.portmap.get(p) for p in ('CLK', 'CE', 'LSR'))
-        for name, bel in td.bels.items() if name.startswith('DFF'))
 
 
 def undecoded(db, tiles, wire):

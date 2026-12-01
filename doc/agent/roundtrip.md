@@ -87,10 +87,7 @@ into #585's four classes and two of #685's:
   of one root wire, but names an alias in a cell port without the backtick,
   so Yosys makes it a net of its own. On GW5A-25A every IOBB port is one. The
   chip databases of GW1N-9C and GW2A-18C have such ports too (BSRAM, DSP,
-  rPLL, CLKDIV), which the generator doesn't make;
-- DFF controls (#685): a DFF's `CLK`, `CE` or `LSR` wire in the chip database
-  that no pip drives (GW5A-25A's DFF6/7 on `CLK3`/`CE3`/`LSR3`; nextpnr routes
-  them on `CLK2`/`CE2`/`LSR2`).
+  rPLL, CLKDIV), which the generator doesn't make.
 
 Only a net's roots are classed: its wires that no decoded pip drives. A net
 whose own source pip is missing, but that feeds `LT02` through a decoded pip,
@@ -98,8 +95,8 @@ is not a long-wire gap.
 
 A point is classed `unpack-gap` only if its gate value depends on wires of
 #585's classes: two copies of the gate netlist, each with its own free values
-for them, differ there (`dependent()`). `node-alias` and `dff-control` are
-tested the same way, in that order, on the points left. Every other undriven
+for them, differ there (`dependent()`). `node-alias` is tested the same way
+on the points left. Every other undriven
 wire is shared by both copies, so a point that depends on it is unexplained:
 a pip that `gowin_pack` drops, or a chain head that reads its carry-in
 (#541's `0x505a` head did). Three sabotage runs check this, the last one
@@ -136,7 +133,6 @@ its `KNOWN` map:
 | `iobuf-elvds` | a buffer on either pad of a tile whose IOBB fuse table has a key that is `IOBUF_MIPI_LP=ENABLE` alone (every top-row I/O tile of GW1N-9C) has no twin, and the tile unpacks as one `ELVDS_<type>` on pad A | #672 |
 | `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel, and its slice's `CLS` fuses, parsed as unpack parses them, have `MODE_5A_<k%2>=ALU` and not `MODE=ALU` (the GW5A encoding, which unpack doesn't read). A missing ALU whose slice has no such fuse is unexplained | #685 |
 | `node-alias` | the point's gate value depends on a `` `define `` alias a cell port names without the backtick | #685 |
-| `dff-control` | the point's gate value depends on a DFF control wire no pip drives | #685 |
 | `unbonded-pad` | the unpacked netlist has an output buffer on a pad the package doesn't bond (GW5A-25A's IOB65B, set in every bitstream, the IDE's too) | #685 |
 
 For #288 the checker drops `I2` and records the problem, so the rest of the

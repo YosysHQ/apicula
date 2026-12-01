@@ -7,6 +7,8 @@ SEL7 on GW5A-25A, which has 6 extra long-wire branch sources.
 
 A logic tile has 8 LUT4s (0–7), 6 DFFs (0–5; 8 on devices with `HAS_DFF67`, such as
 GW5A) and 6 ALUs on LUTs 0–5. The wide-LUT muxes combine the LUTs into LUT5 to LUT8.
+DFF6/7 sit on CLS2's control wires (`CLK2`/`CE2`/`LSR2`; no pip drives
+`CLK3`/`CE3`/`LSR3`) but keep their own `CLS3` mode fuses.
 
 ## One LUT/DFF pair
 
