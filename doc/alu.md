@@ -6,6 +6,8 @@ ALU mode is available on the 3 CLS in each tile that have a flip-flop and LUT. O
 
 In chip series up to GW5A, of both LUTs are switched to ALUs simultaneously, while in GW5A, each LUT has its own fuse. In addition, in the GW5A series, the very first ALU (with index 0) has a MUX at the CIN input, allowing the initial value of CIN to be set as a constant, COUT of the previous ALU, or a signal from the logic.
 
+The IDE sets these in `fusegenMem::setClsAluMode` (@0x30b4806, IDE 1.9.10.03): `MODE=ALU` on the CLS, plus `LUT0.MODE=ALU` for an even ALU and `LUT1.MODE=ALU` for an odd one (Apicula's `MODE_5A_0`/`MODE_5A_1`). The GW5A slice has fuses only for the per-LUT modes, the older ones only for `MODE`. `fusegenMem::setAluCinSelFuse_5AT` (@0x30b421c) sets the ALU0 CIN mux (`ALU_CIN_MUX`): COUT of the previous ALU by default, VCC or GND for a constant carry-in.
+
 Signal formation in logic is still in question—no matter how hard I tried, the vendor IDE did not use this mechanism, but added an auxiliary ALU in front that formed CARRY. We do the same.
 
 ![tile carry connections](fig/alu_tile.png)

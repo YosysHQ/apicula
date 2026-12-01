@@ -613,8 +613,10 @@ def parse_tile_(db, row, col, tile, bm=None, default=True, noiostd = True):
         if name.startswith("ALU"):
             idx = int(name[3])
             attrvals = parse_attrvals(tile, db.rev_logicinfo('SLICE'), db.shortval[tiledata.ttyp][f'CLS{idx // 2}'], attrids.cls_attrids, "CLS")
-            # skip ALU and unsupported modes
-            if attrvals.get('MODE') != attrids.cls_attrvals['ALU']:
+            # skip ALU and unsupported modes. GW5A has a mode per LUT: the IDE
+            # sets LUT0.MODE (MODE_5A_0) for an even ALU and LUT1.MODE for an
+            # odd one (fusegenMem::setClsAluMode @0x30b4806, IDE 1.9.10.03)
+            if attrids.cls_attrvals['ALU'] not in (attrvals.get('MODE'), attrvals.get(f'MODE_5A_{idx % 2}')):
                 continue
             bels[name] = {"C2L"}
             mode_bits = {(row, col)
@@ -630,6 +632,12 @@ def parse_tile_(db, row, col, tile, bm=None, default=True, noiostd = True):
                 init = 0xffff - sum(1 << f for f, bits in lut.flags.items()
                                     if all(tile[r][c] for r, c in bits))
                 bels[name] = {f"RAW={init:04x}"}
+            # GW5A: ALU0's CIN mux can pick a constant instead of the west
+            # tile's COUT (fusegenMem::setAluCinSelFuse_5AT @0x30b421c)
+            cin = {attrids.cls_attrvals['ALU_5A_CIN_VCC']: 'VCC',
+                   attrids.cls_attrvals['ALU_5A_CIN_GND']: 'VSS'}.get(attrvals.get('ALU_CIN_MUX'))
+            if idx == 0 and cin:
+                bels[name].add(f"CIN={cin}")
         else:
             mode_bits = {(row, col)
                          for row, col in bel.mode_bits
@@ -1118,9 +1126,11 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
                 pll.portmap[port] = f"R{row}C{col}_{wname}"
         elif typ == "ALU":
             #print(flags)
-            kind, = flags # ALU only have one flag
+            cins = {f for f in flags if f.startswith("CIN=")}
+            kind, = set(flags) - cins # ALU only have one flag
             idx = int(idx)
             name = f"R{row}C{col}_ALU_{idx}"
+            cin = next(iter(cins))[4:] if cins else f"R{row}C{col}_CIN{idx}"
             if kind == 'hadder':
                 kind = '0'
             if kind.startswith("RAW="):
@@ -1128,7 +1138,6 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
                 # SUM = P ^ CIN, COUT = P ? CIN : G
                 init = int(kind[4:], 16)
                 p, g = f"R{row}C{col}_ALU{idx}_P", f"R{row}C{col}_ALU{idx}_G"
-                cin = f"R{row}C{col}_CIN{idx}"
                 cout = f"R{row}C{col}_CIN{idx + 1}" if idx != 5 else f"R{row}C{col + 1}_CIN0"
                 lut = codegen.Primitive("LUT4", f"{name}_P")
                 lut.params["INIT"] = f"16'h{init:04x}"
@@ -1146,7 +1155,7 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
                 alu = codegen.Primitive("ALU", name)
                 alu.params["ALU_MODE"] = kind
                 alu.portmap['SUM'] = f"R{row}C{col}_F{idx}"
-                alu.portmap['CIN'] = f"R{row}C{col}_CIN{idx}"
+                alu.portmap['CIN'] = cin
                 alu.portmap['I2'] = f"R{row}C{col}_C{idx}"
                 if idx != 5:
                     alu.portmap['COUT'] = f"R{row}C{col}_CIN{idx+1}"
@@ -1371,15 +1380,39 @@ def fix_plls(db, mod):
 # netlist fails to elaborate rather than computing the wrong function.
 # Modes 0 and 9 keep I2 even then: their port maps above don't match the LUT
 # bits yet (0: inputs swapped; 9: C=1 computes (A&B)^D, and I3 isn't connected).
-def fix_alus(mod):
+# On GW5A, VCC often reaches C over a hop wire whose mux selects VCC with no
+# fuse set, so the tile it starts in may be empty, and unpack does not parse
+# empty tiles (#585): read that wire's source from the chip database.
+def fix_alus(mod, db, tiles):
     drivers = dict(mod.assigns)
     for alu in [p for p in mod.primitives.values() if p.typ == 'ALU']:
         net, seen = alu.portmap['I2'], set()
         while net in drivers and net not in seen:
             seen.add(net)
             net = drivers[net]
-        if net == "1'b1" and alu.params['ALU_MODE'] in ('2', '3', '4', '6', '7', '8'):
+        vcc = net == "1'b1" or empty_tile_source(db, tiles, net) == 'VCC'
+        if vcc and alu.params['ALU_MODE'] in ('2', '3', '4', '6', '7', '8'):
             del alu.portmap['I2']
+
+def empty_tile_source(db, tiles, wire):
+    """The source that the mux of `wire`, a global wire name, selects in a
+    tile with no fuse set: the one source whose pip fuses and alone-node fuses
+    are all clear. None if the tile has a fuse set, or no single source."""
+    m = re.fullmatch(r'R(\d+)C(\d+)_\w+', wire)
+    if not m:
+        return None
+    row, col = int(m[1]), int(m[2])
+    if any(map(any, tiles[row - 1, col - 1])):
+        return None
+    tiledata = db[row - 1, col - 1]
+    for dest, srcs in tiledata.pips.items():
+        if chipdb.wire2global(row, col, db, dest) == wire:
+            alone = tiledata.alonenode.get(dest, [])
+            clear = [src for src, bits in srcs.items()
+                     if not set(bits).union(*(f for s, f in alone if src not in s))]
+            if len(clear) == 1:
+                return clear[0]
+    return None
 
 def main():
     pil_available = True
@@ -1494,7 +1527,7 @@ def main():
         tile2verilog(row, col, bels, pips, clock_pips, mod, cst, db)
 
     fix_plls(db, mod)
-    fix_alus(mod)
+    fix_alus(mod, db, chipdb.tile_bitmap(db, bitmap, empty=True))
 
     with open(args.output, 'w') as f:
         mod.write(f)
