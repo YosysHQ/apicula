@@ -851,6 +851,7 @@ class BankDesc:
         self.has_true_lvds_outputs = False
         # if have LVDS outputs when BANK_VCCIO must be >= this
         self.lvds_BANK_VCCIO = None
+        self.lvds_io_type = None
         self.attrs = {}
         self.bels = []
         # For diagnostic messages, we record the I/O pin that caused a voltage to be applied to the bank.
@@ -922,11 +923,6 @@ class BankDesc:
                     raise Exception(f"IO_TYPE and BANK_VCCIO conflict: X{io_type_bel.x}Y{io_type_bel.y}/IOB{io_type_bel.idx_str} ({io_type_bel.cell.name}) is trying to set {io_type} but X{set_bel.x}Y{set_bel.y}/IOB{set_bel.idx_str} ({set_bel.cell.name}) already set {self.bank_vccio}")
                 else:
                     raise Exception(f"Default IO_TYPE ({io_type}) and BANK_VCCIO conflict: X{set_bel.x}Y{set_bel.y}/IOB{set_bel.idx_str} ({set_bel.cell.name}) set {self.bank_vccio}")
-            if self.has_lvds_outputs:
-                if float(self.bank_vccio) < float(self.lvds_BANK_VCCIO):
-                    raise Exception(f"BANK_VCCIO conflict: X{set_bel.x}Y{set_bel.y}/IOB{set_bel.idx_str} ({set_bel.cell.name}) set {self.bank_vccio} but LVDS set {self.lvds_BANK_VCCIO}")
-        elif self.has_lvds_outputs:
-            self.attrs['BANK_VCCIO'] = self.lvds_BANK_VCCIO;
 
     def add_io_bel(self, device, bel: IoBelDesc):
         """ Add IO to the bank """
@@ -946,7 +942,12 @@ class BankDesc:
                         raise Exception(f"LVDS bel X{bel.x}Y{bel.y}/IOB{bel.idx_str} must have IO_TYPE.")
                 else:
                     io_type = bel.cell.attrs['IO_TYPE']
-                self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
+                if bel.is_mipi_out():
+                    # measured: the IDE keeps a MIPI output bank at 1.2 V (GW1N-9C)
+                    self.lvds_BANK_VCCIO = '1.2'
+                else:
+                    self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
+                self.lvds_io_type = io_type
                 self.has_lvds_outputs = True
                 if bel.is_true_lvds_output():
                     self.has_true_lvds_outputs = True
@@ -954,6 +955,9 @@ class BankDesc:
     def get_attrs(self) -> Iterator[AttrVal]:
         for attr, val in self.attrs.items():
             yield AttrVal(attr, val)
+        # the IDE copies each buffer's attributes into the bank tile (fusegenMem::setBlkAttrForBankchk @0x303ac3a)
+        if self.lvds_io_type:
+            yield AttrVal('IO_TYPE', self.lvds_io_type)
 
     def get_bel_by_xy(self, x: int, y: int, idx_str: str) -> IoBelDesc:
         ret_bel = None
@@ -1735,10 +1739,6 @@ class Device:
         """ Default IO_TYPE """
         return "LVDS25"
 
-    def get_lvds_bank_vccio(self) -> str:
-        """ Default BANK_VCCIO for banks with LVDS outputs """
-        return "1.2"
-
     def get_default_unused_io_type(self) -> str:
         """ Default IO_TYPE for unused IO """
         return "LVCMOS18"
@@ -1807,15 +1807,13 @@ class Device:
 
     def check_io_banks(self):
         """ Check BANK IO_TYPE and VCCIO """
-        for bank_desc in self.io_banks.values():
+        for bank, bank_desc in self.io_banks.items():
             if bank_desc.is_used:
                 bank_desc.check_for_vccio_conflict(self.get_default_io_type())
                 # set True Lvds output flag
                 if bank_desc.has_true_lvds_outputs:
                     bank_desc.set_attr("LVDS_OUT", "ON")
                     default_io_type = self.get_default_tlvds_io_type()
-                if bank_desc.has_lvds_outputs:
-                    bank_desc.force_bank_vccio(self.get_lvds_bank_vccio())
                 if not bank_desc.bank_pull_strength:
                     default_pull_strength = self.get_default_pull_strength()
                     bank_desc.set_attr("PULL_STRENGTH", default_pull_strength)
@@ -1823,12 +1821,17 @@ class Device:
                     # BANK_VCCIO wasn't set
                     default_io_type = self.get_default_io_type()
                     bank_desc.set_attr("IO_TYPE", default_io_type)
-                if not bank_desc.has_lvds_outputs:
-                    if not bank_desc.bank_vccio:
-                        if bank_desc.has_outputs:
-                            bank_desc.set_bank_vccio_by_io_type(bank_desc.io_type)
-                        else:
-                            bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                # The IDE picks the lowest VCCIO that every buffer in the bank accepts
+                # (setEachBankVccIoValue @0x1efb200, setBankVccIo @0x1efaf44, IDE 1.9.10.03).
+                if not bank_desc.bank_vccio:
+                    if bank_desc.has_outputs:
+                        bank_desc.set_bank_vccio_by_io_type(bank_desc.io_type)
+                    elif bank_desc.has_lvds_outputs:
+                        bank_desc.force_bank_vccio(bank_desc.lvds_BANK_VCCIO)
+                    else:
+                        bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                if bank_desc.has_lvds_outputs and float(bank_desc.bank_vccio) < float(bank_desc.lvds_BANK_VCCIO):
+                    raise Exception(f"BANK_VCCIO conflict: bank {bank} is at {bank_desc.bank_vccio} V but its LVDS outputs need {bank_desc.lvds_BANK_VCCIO} V")
 
     def add_io_to_bank(self, bel: IoBelDesc):
         self.io_banks[self.get_bel_bank(bel)].add_io_bel(self, bel)
@@ -1966,7 +1969,7 @@ class Device:
         if bel.is_mipi_out():
             av = self.set_io_attrvals(bel, self.default_mipi_tlvds_tbuf_attrs, defaults_only = True)
         else:
-            av = self.set_io_attrvals(bel, self.default_tlvds_tbuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
+            av = self.set_io_attrvals(bel, self.default_tlvds_tbuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': bank_desc.bank_vccio})
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
@@ -1981,7 +1984,7 @@ class Device:
     def process_TLVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_tlvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_tlvds_obuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
+        av = self.set_io_attrvals(bel, self.default_tlvds_obuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': bank_desc.bank_vccio})
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
@@ -1996,7 +1999,7 @@ class Device:
     def process_TLVDS_IOBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_tlvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_tlvds_iobuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
+        av = self.set_io_attrvals(bel, self.default_tlvds_iobuf_attrs, force_attrs = {'DRIVE': '0', 'BANK_VCCIO': bank_desc.bank_vccio})
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
@@ -2032,7 +2035,7 @@ class Device:
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
+        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio})
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
