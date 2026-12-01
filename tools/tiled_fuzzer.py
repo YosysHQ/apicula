@@ -478,9 +478,24 @@ def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=(), cache=None):
         return pnr.result(os.path.abspath(workdir))
     with open(os.path.join(workdir, 'gw_sh.log'), 'w') as log:
         res = pnr.run_pnr(workdir=workdir, stdout=log)
-    if key and pnr.returncode >= 0:  # not killed by a signal
+    # not killed by a signal, and not failed for a reason outside the design
+    if key and pnr.returncode >= 0 and cacheable(workdir):
         store_vendor(cache, key, workdir)
     return res
+
+
+def cacheable(workdir):
+    """Whether the vendor run in `workdir` gave an answer about the design: a
+    bitstream, or a rejection (an ERROR line in its log). Any other run (no
+    log, a crash, a licence or disk failure) says nothing about the design."""
+    pnr = os.path.join(workdir, 'impl/pnr')
+    if os.path.exists(os.path.join(pnr, 'top.fs')):
+        return True
+    try:
+        with open(os.path.join(pnr, 'top.log'), errors='replace') as f:
+            return any(line.startswith('ERROR') for line in f)
+    except FileNotFoundError:
+        return False
 
 
 VENDOR_CACHE_FORMAT = 1  # bump when what an entry holds changes
