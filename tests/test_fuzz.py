@@ -168,6 +168,12 @@ PINNED = [
     # buffers that share one explicit IO_TYPE and set nothing else must pass; the draw seldom gives them
     ('GW1N-9C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),
     ('GW2A-18C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),
+    # a PADD alone in its block sits at pair 0, where the vendor sets neither the IRMATCH bypass nor
+    # PRAD_FBB1; CI's two cases per primitive are too few to be sure of one there
+    ('GW1N-9C', 'PADD9', {'SOREG': "1'b0"}, None, '#688', 'ok'),
+    ('GW1N-9C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
+    ('GW2A-18C', 'PADD9', {'SOREG': "1'b0"}, None, '#688', 'ok'),
+    ('GW2A-18C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
 ]
 
 

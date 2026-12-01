@@ -448,6 +448,7 @@ fails.
 | #433 | GW2A-18C | OBUF on IOL47A, LVCMOS33 with `BANK_VCCIO=1.8` | CT1108 | rejected |
 | #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | unsupported |
 | — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
+| #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b0`, alone, so at pair 0 | no `IRBY`/`IRNS_IRMATCH*` (`getPaddRegContAttr @0x1fadb46`), no `PRAD_FBB1` (`setPaddFbMux @0x1fad953`: only the end of an SBO→SBI chain) | ok |
 
 ## Adding a primitive
 
