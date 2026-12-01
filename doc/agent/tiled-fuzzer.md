@@ -72,7 +72,14 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   filter, `KVCO`, `ODIVn`, dynamic enables.
 - **DSP:**
   - GW1N/GW2A input register muxes (`AIRMUX`/`BIRMUX`), `RSTGEN*MUX`, and the
-    pre-adder `PRAD_MUXA1`/`PRAD_MUXB`/`PRAD_FBB1`/`IRMATCH` rows;
+    pre-adder `PRAD_MUXA1`/`PRAD_MUXB`/`PRAD_FBB1`/`IRMATCH` rows, of
+    `MULTALU18X18`, `MULTADDALU18X18` and `ALU54D`. `PADD9`/`PADD18` pass since
+    #688: the `IRMATCH` bypass only at pair 1 (`getPaddRegContAttr
+    @0x1fadb46`), and `PRAD_FBB1` only at the end of an SBO→SBI chain
+    (`setPaddFbMux @0x1fad953`), which needs nextpnr to set `LAST_IN_CHAIN`
+    only there (nextpnr#1967). A PADD with `SOREG` must sit at pair 1, which
+    nextpnr ignored before nextpnr#1963; the vendor then placed it elsewhere
+    (CT1094, `invalid`);
   - `ALU54D` on GW1N-9C: CI's all-default case differs in the `DSP1`
     `IRMATCH`/`PRAD` rows on every run, but the same case and 9 others pass
     in a seed-2 run with ALU54D and DCS alone, so the trigger is not in the
@@ -179,8 +186,13 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
 2. **Batch.** Each case gets a site of its kind (a `Kind` class in
    `tiled_fuzzer.py`; see "Site kinds"). A slice holds two LUT cases or one DFF
    case. Cases that must be alone get a design each. A design holds DSP cases
-   of one primitive: cases sharing a DSP block share its macro-wide rows
-   (`PRAD_FBB1`, `IRMATCH`), and a MULT next to a PADD differs there.
+   of one group (`dsp_group`): `MULT9X9`, `MULT18X18`, `PADD9` and `PADD18`
+   together, the other DSP primitives one primitive each. Mixing all nine
+   GW1N/GW2A DSP primitives failed in 31 (GW1N-9C) and 42 (GW2A-18C)
+   combinations at seed 2, all in nextpnr: "Found two nets with same source
+   wire" (a MULT or PADD next to `MULTALU*`/`MULTADDALU*`) and more than 4
+   RESET networks in one block. The MULT/PADD mix is what shows a PADD's
+   macro-wide rows (`PRAD_FBB1`, `IRMATCH`) on its MULT neighbour (#688).
 3. **Run.** The same netlist and `.cst` go to both flows, at the same time unless
    one needs the other's placement. `-j` runs several designs at once.
    - vendor: `codegen.Pnr.run_pnr`, with placement fixed by `INS_LOC`;
@@ -200,8 +212,9 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
 5. **Compare fuses.** As a backstop for fuses the unpacker does not decode, both
    bitstreams are also split into tiles. Routing fuses are masked: `pips`,
    `clock_pips`, `alonenode` and `alonenode_6`. Each remaining difference is
-   assigned to a bel (LUT INIT fuses, the `CLSn` slice table) and so to the case
-   placed there, else to the case on the tile, its I/O bank, or the case alone
+   assigned to a bel (LUT INIT fuses, the `CLSn` slice table, the `DSP0`/`DSP1`
+   macro table of a GW1N/GW2A DSP block) and so to the cases placed there, else
+   to the cases on the tile, its I/O bank, or the case alone
    in its design. Differences that a design with no cases also shows (the I/O
    harness) are subtracted. Reports name the fuse table rows of each bit.
 6. **Split.** A design that fails in either flow is split in half until the
@@ -240,7 +253,10 @@ design, to confirm a failure in isolation.
   Bit-vector parameters must be written in the radix of their default in
   `primitive.xml`: LUT3 INIT `8'b10010101` and DFF INIT `1'h1` are both rejected
   with PA1002 (invalid parameter value), while `8'h95` and `1'b1` are accepted.
-  `CT1094` marks a case invalid rather than a mismatch; `PA1002` is a
+  `CT1094` marks a case invalid rather than a mismatch, and a design with
+  such a case is split until it is alone: the vendor moves the case to a site
+  of its choosing, whose fuses then land on other cases, or on no case at all
+  (every unattributed DSP tile in the #688 design runs was one). `PA1002` is a
   rejection (see "Reject agreement").
 - **`codegen.Pnr.read_err_log` recorded nothing** until this branch. It kept only
   lines starting with `Warning` or `Error`, while 1.9.10.03 writes `WARN` and
@@ -448,6 +464,8 @@ fails.
 | #433 | GW2A-18C | OBUF on IOL47A, LVCMOS33 with `BANK_VCCIO=1.8` | CT1108 | rejected |
 | #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | unsupported |
 | — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
+| #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b0`, alone, so at pair 0 | no `IRBY`/`IRNS_IRMATCH*` (`getPaddRegContAttr @0x1fadb46`), no `PRAD_FBB1` (`setPaddFbMux @0x1fad953`: only the end of an SBO→SBI chain) | ok |
+| #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b1`, alone; at pair 1 since nextpnr#1963 (pair 0 before, where the vendor placed them elsewhere, CT1094) | accepts | ok |
 
 ## Adding a primitive
 
