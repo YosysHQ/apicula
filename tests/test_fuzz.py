@@ -205,7 +205,8 @@ def run(request, device):
     if device not in _runs:
         opt = request.config.getoption
         _runs[device] = tiled_fuzzer.fuzz(device, os.path.join(opt('fuzz_out'), device), opt('fuzz_count'),
-                                          opt('fuzz_seed'), opt('fuzz_jobs'), log=lambda line: None)
+                                          opt('fuzz_seed'), opt('fuzz_jobs'), log=lambda line: None,
+                                          vendor_cache=opt('vendor_cache'))
     return _runs[device]
 
 
@@ -256,7 +257,7 @@ def test_pinned(request, pinned):
         opt = request.config.getoption
         _pinned_runs[device] = tiled_fuzzer.fuzz(device, os.path.join(opt('fuzz_out'), f'{device}-pinned'),
                                                  jobs=opt('fuzz_jobs'), replay=list(pinned_cases(device).values()),
-                                                 log=lambda line: None)
+                                                 log=lambda line: None, vendor_cache=opt('vendor_cache'))
     case = pinned_cases(device)[pinned][0].to_json()
     r = next(r for r in _pinned_runs[device].cases if r['case'] == case)
     status, details = r['status'], tiled_fuzzer.describe_result(r)

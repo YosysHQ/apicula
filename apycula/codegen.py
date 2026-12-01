@@ -280,24 +280,29 @@ run pnr
             with open(tmpdir+"/run.tcl", "w") as f:
                 self.write(f, cst=cst, netlist=netlist)
 
-            subprocess.run(["/usr/bin/env", "LD_PRELOAD=" + self.gowinhome + "/Programmer/bin/libfontconfig.so.1", self.gowinhome + "/IDE/bin/gw_sh", tmpdir+"/run.tcl"], cwd = tmpdir, stdout = stdout)
+            proc = subprocess.run(["/usr/bin/env", "LD_PRELOAD=" + self.gowinhome + "/Programmer/bin/libfontconfig.so.1", self.gowinhome + "/IDE/bin/gw_sh", tmpdir+"/run.tcl"], cwd = tmpdir, stdout = stdout)
+            self.returncode = proc.returncode
             #print(tmpdir); input()
-            try:
-                constrs = self.cst if isinstance(self.cst, Constraints) else Constraints()
-                attrs = constrs.attrs if isinstance(constrs, Constraints) else {}
-                log_path = tmpdir+"/impl/pnr/top.log"
-                errs = self.read_err_log(log_path) if os.path.exists(log_path) else {}
-                version = bslib.read_bitstream_version(tmpdir+"/impl/pnr/top.fs")
-                return PnrResult(
-                        *bslib.read_bitstream(tmpdir+"/impl/pnr/top.fs"),
-                        constrs,
-                        self.cfg,
-                        attrs,
-                        errs,
-                        version)
-            except FileNotFoundError:
-                print('ERROR', tmpdir)
-                return None
+            return self.result(tmpdir)
+
+    def result(self, workdir):
+        """The PnrResult of the run in `workdir`, or None if it wrote no bitstream."""
+        try:
+            constrs = self.cst if isinstance(self.cst, Constraints) else Constraints()
+            attrs = constrs.attrs if isinstance(constrs, Constraints) else {}
+            log_path = workdir+"/impl/pnr/top.log"
+            errs = self.read_err_log(log_path) if os.path.exists(log_path) else {}
+            version = bslib.read_bitstream_version(workdir+"/impl/pnr/top.fs")
+            return PnrResult(
+                    *bslib.read_bitstream(workdir+"/impl/pnr/top.fs"),
+                    constrs,
+                    self.cfg,
+                    attrs,
+                    errs,
+                    version)
+        except FileNotFoundError:
+            print('ERROR', workdir)
+            return None
 
 
 
