@@ -1369,6 +1369,8 @@ def fix_plls(db, mod):
 # from routeVccForAlu @0x288107c, IDE 1.9.10.03); nextpnr ties it to
 # $PACKER_VCC. Drop I2 where C resolves to VCC; otherwise keep it, so the
 # netlist fails to elaborate rather than computing the wrong function.
+# Modes 0 and 9 keep I2 even then: their port maps above don't match the LUT
+# bits yet (0: inputs swapped; 9: C=1 computes (A&B)^D, and I3 isn't connected).
 def fix_alus(mod):
     drivers = dict(mod.assigns)
     for alu in [p for p in mod.primitives.values() if p.typ == 'ALU']:
@@ -1376,7 +1378,7 @@ def fix_alus(mod):
         while net in drivers and net not in seen:
             seen.add(net)
             net = drivers[net]
-        if net == "1'b1":
+        if net == "1'b1" and alu.params['ALU_MODE'] in ('2', '3', '4', '6', '7', '8'):
             del alu.portmap['I2']
 
 def main():
