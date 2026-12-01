@@ -423,7 +423,7 @@ def netlist(batch, spec, pins, harness_io_type=None):
             mod.wires.add(f'{name}_dqs')
             d.inst('IBUF', f'{name}_dqs_buf', {'I': f'{name}_dqs_pad', 'O': f'{name}_dqs'})
             conns['DQSIN'] = f'{name}_dqs'
-        d.inst(case.prim, name, conns, case.params if kind.cell_params else ())
+        d.inst(case.prim, name, conns, kind.cell_params(case))
         loc = site and kind.ins_loc(case, site)
         if loc:
             cst.cells[name] = loc
@@ -804,10 +804,13 @@ class Kind:
     # the other way round; free: both tools place it
     placement = 'bel'
     compare_fuses = True
-    cell_params = True  # False: the params are IO_PORT attributes, not cell parameters
 
-    # Methods a kind overrides, with their defaults. The vendor's INS_LOC and
-    # nextpnr's BEL attribute for a site, or None:
+    # Methods a kind overrides, with their defaults. The parameters of the
+    # case's cell:
+    def cell_params(self, case):
+        return case.params
+
+    # The vendor's INS_LOC and nextpnr's BEL attribute for a site, or None:
     def ins_loc(self, case, site):
         return None
 
@@ -1164,7 +1167,9 @@ class Io(Kind):
     attributes, compared on fuses (gowin_unpack writes them to a .cst)."""
     batch = 'io'
     placement = 'pin'
-    cell_params = False
+
+    def cell_params(self, case):
+        return ()  # the params are IO_PORT attributes
 
     def source(self, case, port, conns):
         return 'data'  # buffer data and enable inputs
@@ -1205,6 +1210,9 @@ class Iol(Kind):
             return 'clk'
         return super().source(case, port, conns)
 
+    def cell_params(self, case):
+        return tuple((k, v) for k, v in case.params if k != ps.Q1_TO_OEN)
+
     def wire(self, d, name, case, site, conns, sources):
         ports = d.spec[case.prim]['ports']
         pad = f'{name}_pad'
@@ -1219,7 +1227,12 @@ class Iol(Kind):
             conns[data_out] = f'{name}_out'
             d.mod.wires.add(conns[data_out])
             d.mod.outputs.add(pad)
-            d.inst('OBUF', f'{name}_buf', {'I': conns[data_out], 'O': pad})
+            if ps.Q1_TO_OEN in dict(case.params):
+                conns['Q1'] = f'{name}_oen'
+                d.mod.wires.add(conns['Q1'])
+                d.inst('TBUF', f'{name}_buf', {'I': conns[data_out], 'OEN': conns['Q1'], 'O': pad})
+            else:
+                d.inst('OBUF', f'{name}_buf', {'I': conns[data_out], 'O': pad})
         d.cst.ports[pad] = site[3]
         d.cst.attrs[pad] = {'IO_TYPE': ps.IOL_IO_TYPE}
 
@@ -1230,7 +1243,7 @@ class Iol(Kind):
         return {'cell': cell['type'], 'params': literals(cell['params'].items())}
 
     def generated(self, case, conns, spec):
-        return {'cell': case.prim, 'params': literals(case.params)}
+        return {'cell': case.prim, 'params': literals(self.cell_params(case))}
 
 
 class IobReg(Kind):
@@ -1279,7 +1292,6 @@ class IoBank(Kind):
     to it as the bank's only I/O case."""
     batch = 'bank'
     placement = 'pin'
-    cell_params = False
 
     def wire(self, d, name, case, site, conns, sources):
         params, src = dict(case.params), itertools.cycle(sources)

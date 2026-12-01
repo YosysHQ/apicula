@@ -28,6 +28,11 @@ from apycula.gowin_pack import BankDesc  # noqa: E402
 # and IO_BANK, several buffers in one bank (io_bank_case).
 IOB_REGS = ['IOB_IREG', 'IOB_OREG', 'IOB_IOREG']
 
+# Pseudo-parameter of an output I/O logic primitive with a Q1 (tristate)
+# output, set or omitted: Q1 drives the OEN of its pad's buffer, a TBUF in
+# place of the OBUF. tools/tiled_fuzzer.py's Iol kind wires and strips it.
+Q1_TO_OEN = 'Q1_TO_OEN'
+
 # Which kind of site each supported primitive occupies. The tiled fuzzer knows
 # how to place each site kind.
 DFFS = ['DFF', 'DFFE', 'DFFS', 'DFFSE', 'DFFR', 'DFFRE', 'DFFP', 'DFFPE', 'DFFC', 'DFFCE',
@@ -414,6 +419,8 @@ class Primitives:
                 required[name] = param_strategy(param).map(lambda v, p=param: literal(p, v))
             else:
                 optional[name] = param_strategy(param).map(lambda v, p=param: literal(p, v))
+        if kind == 'iol' and {'TX', 'TX0'} & set(self.spec[prim]['ports']):  # tristate: TX in, Q1 out
+            optional[Q1_TO_OEN] = st.just('1')
         # parameters drawn together to satisfy frequency rules, and fixups for
         # rules between parameters
         extra, fixup = st.just({}), (lambda d: d)
