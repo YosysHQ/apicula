@@ -1831,8 +1831,14 @@ class Device:
                         bank_desc.force_bank_vccio(bank_desc.lvds_BANK_VCCIO)
                     else:
                         bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                # The IDE refuses such a bank too (CT1136) and moves the single-ended pins elsewhere.
                 if bank_desc.has_lvds_outputs and float(bank_desc.bank_vccio) < float(bank_desc.lvds_BANK_VCCIO):
-                    raise Exception(f"BANK_VCCIO conflict: bank {bank} is at {bank_desc.bank_vccio} V but its LVDS outputs need {bank_desc.lvds_BANK_VCCIO} V")
+                    outputs = ', '.join(bel.cell.name for bel in bank_desc.bels
+                                        if not bel.is_diff_io() and 'IS_OUTPUT' in bel.flags)
+                    io_type = 'LVCMOS' + bank_desc.lvds_BANK_VCCIO.replace('.', '')
+                    raise Exception(f"BANK_VCCIO conflict: bank {bank} is at {bank_desc.bank_vccio} V but its LVDS "
+                                    f"outputs need {bank_desc.lvds_BANK_VCCIO} V. Set IO_TYPE={io_type} on "
+                                    f"{outputs}, or move them to another bank.")
 
     def add_io_to_bank(self, bel: IoBelDesc):
         self.io_banks[self.get_bel_bank(bel)].add_io_bel(self, bel)
