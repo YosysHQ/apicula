@@ -77,9 +77,9 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
     #688: the `IRMATCH` bypass only at pair 1 (`getPaddRegContAttr
     @0x1fadb46`), and `PRAD_FBB1` only at the end of an SBO→SBI chain
     (`setPaddFbMux @0x1fad953`), which needs nextpnr to set `LAST_IN_CHAIN`
-    only there. A PADD with `SOREG` must sit at pair 1; nextpnr places it at
-    pair 0 until nextpnr#1963, and the vendor places it elsewhere (CT1094,
-    `invalid`);
+    only there (nextpnr#1967). A PADD with `SOREG` must sit at pair 1, which
+    nextpnr ignored before nextpnr#1963; the vendor then placed it elsewhere
+    (CT1094, `invalid`);
   - `ALU54D` on GW1N-9C: CI's all-default case differs in the `DSP1`
     `IRMATCH`/`PRAD` rows on every run, but the same case and 9 others pass
     in a seed-2 run with ALU54D and DCS alone, so the trigger is not in the
@@ -465,7 +465,7 @@ fails.
 | #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | unsupported |
 | — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
 | #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b0`, alone, so at pair 0 | no `IRBY`/`IRNS_IRMATCH*` (`getPaddRegContAttr @0x1fadb46`), no `PRAD_FBB1` (`setPaddFbMux @0x1fad953`: only the end of an SBO→SBI chain) | ok |
-| #688, nextpnr#1963 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b1`, alone; nextpnr places them at pair 0 | CT1094, places them elsewhere | invalid |
+| #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b1`, alone; at pair 1 since nextpnr#1963 (pair 0 before, where the vendor placed them elsewhere, CT1094) | accepts | ok |
 
 ## Adding a primitive
 

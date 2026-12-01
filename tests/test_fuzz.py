@@ -172,11 +172,12 @@ PINNED = [
     ('GW1N-9C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD9', {'SOREG': "1'b0"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD18', {'SOREG': "1'b0"}, None, '#688', 'ok'),
-    # with SOREG a PADD must sit at pair 1; nextpnr puts it at pair 0, and the vendor places it elsewhere (CT1094)
-    ('GW1N-9C', 'PADD9', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
-    ('GW1N-9C', 'PADD18', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
-    ('GW2A-18C', 'PADD9', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
-    ('GW2A-18C', 'PADD18', {'SOREG': "1'b1"}, None, '#688, nextpnr#1963', 'invalid'),
+    # with SOREG a PADD must sit at pair 1, which nextpnr ignored before nextpnr#1963 (the vendor then placed it
+    # elsewhere, CT1094)
+    ('GW1N-9C', 'PADD9', {'SOREG': "1'b1"}, None, '#688', 'ok'),
+    ('GW1N-9C', 'PADD18', {'SOREG': "1'b1"}, None, '#688', 'ok'),
+    ('GW2A-18C', 'PADD9', {'SOREG': "1'b1"}, None, '#688', 'ok'),
+    ('GW2A-18C', 'PADD18', {'SOREG': "1'b1"}, None, '#688', 'ok'),
 ]
 
 
