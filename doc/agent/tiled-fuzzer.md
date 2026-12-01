@@ -106,8 +106,7 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   did not come back in the 6 distinct cases the vendor has accepted since
   (CI's seed 7 and a seed-3 run on GW5A-25A; it rejected 7 more).
 - **`I3C_IOBUF`** (GW1N-9C): the vendor sets `DRIVE`/`OPENDRAIN` rows in IOBB that
-  Apicula does not. **`MIPI_OBUF`**: Apicula sets an `IO_TYPE=…` IOB row and the
-  vendor a bank row instead.
+  Apicula does not. **`MIPI_OBUF`**: the IOB `IO_TYPE=…` rows differ.
 - **Rejects legal settings:**
   - `ALU_MODE=5` (no chipdb mode);
   - GW5A `OSCA` `FREQ_DIV=3`;
@@ -516,6 +515,7 @@ fails.
 | — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
 | #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b0`, alone, so at pair 0 | no `IRBY`/`IRNS_IRMATCH*` (`getPaddRegContAttr @0x1fadb46`), no `PRAD_FBB1` (`setPaddFbMux @0x1fad953`: only the end of an SBO→SBI chain) | ok |
 | #688 | GW1N-9C, GW2A-18C | `PADD9`, `PADD18` with `SOREG=1'b1`, alone; at pair 1 since nextpnr#1963 (pair 0 before, where the vendor placed them elsewhere, CT1094) | accepts | ok |
+| #534 | GW2A-18C | TLVDS_OBUF LVDS25 on C7/A7 (bank 0, with the harness clock input) | bank at 2.5 V, bank LVDS25 row | decode (unpacked as TLVDS_TBUF) |
 
 ## Adding a primitive
 
@@ -597,11 +597,6 @@ inferred.
 
 ### Bugs not given a new test
 
-- #534: TLVDS_OBUF LVDS25 @ IOT16A/B with the clock LVCMOS33 @ IOT27A
-  differs in fuses on GW2A-18 and GW2A-18C alike: the vendor sets bank 0 to
-  3.3 V, Apicula to 1.2 V (`get_lvds_bank_vccio`) with a `BANK_VCCIO` row on
-  every IOB of the bank. The existing `TLVDS_(OBUF|TBUF|IOBUF)` / `GW2A` KNOWN
-  entry tracks it.
 - #547: OBUF LVCMOS33 @ IOB7A on GW1N-1 passes on master; the same nextpnr
   JSON packed before #548 differs on `IOBA: DRIVE=8,OPENDRAIN=OFF`. Fixed;
   only hardware confirmation is open.

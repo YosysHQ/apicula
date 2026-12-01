@@ -64,10 +64,8 @@ KNOWN = [
      'GW5A I/O: outputs differ in the IOB PULLMODE, SLEWRATE and IOB_UNKNOWN67 rows, inputs in the HYSTERESIS '
      'rows, at some sites (replayed on GW5A-25A with LVCMOS33 buffers)'),
     ('(TLVDS|ELVDS)_(IBUF|OBUF|TBUF|IOBUF)', ALL, any_params,
-     'differential I/O: placement on true LVDS pins, ELVDS and bank rows; they decode as single-ended'),
-    ('TLVDS_(OBUF|TBUF|IOBUF)', 'GW2A', any_params,
-     '#534 (the freeze is reported with a TLVDS output): a TLVDS buffer sets IOB BANK_VCCIO on its bank, and '
-     'the bank tile\'s LVDS25 rows differ from the vendor\'s; TLVDS_IBUF shows the same rows'),
+     'differential I/O: placement on true LVDS pins; the unpacker reads TLVDS_OBUF/IOBUF as TLVDS_TBUF; '
+     'TLVDS_TBUF IOB TSMUX/ODMUX rows; ELVDS IOB DRIVE/OPENDRAIN rows; TLVDS_IBUF bank rows; GW5A rows'),
     ('IDDR|IDDRC|ODDR|ODDRC', ALL, any_params,
      'I/O logic: IDDR/IDDRC and ODDR/ODDRC unpack as each other; ODDR OUTMODE; on GW5A-25A, FCLKSEL, IOB and '
      'HCLK TO_IHCLK rows'),
@@ -114,7 +112,7 @@ KNOWN = [
     ('OSCA', ALL, any_params, 'GW5A OSCA: FREQ_DIV=3 rejected; unpacked as OSC'),
     ('TLVDS_IBUF_ADC', ALL, any_params, 'gowin_pack rejects the ADC bus of the pins the vendor chose'),
     ('I3C_IOBUF', ALL, any_params, 'I3C: DRIVE/OPENDRAIN rows; nextpnr: pin not I3C capable on GW5A'),
-    ('MIPI_OBUF', ALL, any_params, 'MIPI: Apicula sets an IOB row where the vendor sets a bank row'),
+    ('MIPI_OBUF', ALL, any_params, 'MIPI: the IOB IO_TYPE rows differ from the vendor\'s'),
     # nextpnr
     ('ROM16', ALL, any_params, 'nextpnr: ROM16 becomes a LUT'),
     ('SDP|DP|ROM|DPX9|SDPX9|ROMX9', ALL, any_params, 'nextpnr: unsupported BSRAM type, or bel type mismatch'),
@@ -185,6 +183,9 @@ PINNED = [
     ('GW5A-25A', 'RAM16SDP4', {}, None, 'enable_dsrm', 'ok'),
     ('GW5A-25A', 'RAM16SDP2', {}, None, 'enable_dsrm', 'ok'),
     ('GW5A-25A', 'RAM16SDP1', {}, None, 'enable_dsrm', 'ok'),
+    # #534: X15Y0, in bank 0 with the harness clock input. The fuses equal the vendor's (bank VCCIO and the
+    # bank's LVDS25 row); the unpacker reads the buffer as TLVDS_TBUF
+    ('GW2A-18C', 'TLVDS_OBUF', {'IO_TYPE': 'LVDS25'}, ['C7', 'A7'], 'TLVDS-unpack', 'decode'),
 ]
 
 
