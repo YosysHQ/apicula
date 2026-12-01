@@ -152,8 +152,8 @@ BANK_LVCMOS33 = {'IO0': 'OBUF', 'IO0_IO_TYPE': 'LVCMOS33', 'IO1': 'IBUF', 'IO1_I
                  'IO2': 'IOBUF', 'IO2_IO_TYPE': 'LVCMOS33'}
 PINNED = [
     # ODIV_SEL is 2, 4, 8, ... 128 in primitive.xml; the vendor rejects 3 (PA1002)
-    ('GW1N-9C', 'rPLL', PLL_ODIV3, None, '#409', 'accepted'),
-    ('GW2A-18C', 'rPLL', PLL_ODIV3, None, '#409', 'accepted'),
+    ('GW1N-9C', 'rPLL', PLL_ODIV3, None, 'illegal-ODIV_SEL', 'rejected'),
+    ('GW2A-18C', 'rPLL', PLL_ODIV3, None, 'illegal-ODIV_SEL', 'rejected'),
     # pin 80 is in bank 3, wired to the in-package PSRAM (SiP-locked)
     ('GW1N-9C', 'IBUF', {'IO_TYPE': 'LVCMOS33'}, ['80'], '#622', 'mismatch'),
     ('GW1N-9C', 'OBUF', {'IO_TYPE': 'LVCMOS33'}, ['80'], '#622', 'accepted'),

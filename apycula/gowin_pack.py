@@ -139,6 +139,10 @@ IO_BEL_NET_VCC = 1
 IO_BEL_NET_GND = 2
 IO_BEL_NET_NET = 3
 
+# rPLL/PLLVR ODIV_SEL values in the IDE's primitive.xml; the vendor warns on any
+# other (PA1002, VLGPARSE::Vlgreader::processPllValue @0x126df6a, IDE 1.9.10.03)
+PLL_ODIV_SEL = (2, 4, 8, 16, 32, 48, 64, 80, 96, 112, 128)
+
 @dataclass(frozen = True)
 class BelDesc:
     """ One Bel """
@@ -2448,6 +2452,8 @@ class Device:
 
         val = cell_parms.get('ODIV_SEL', '1000')
         odiv = int(val, 2)
+        if odiv not in PLL_ODIV_SEL:
+            raise Exception(f"ODIV_SEL={odiv} is illegal; allowed: {', '.join(map(str, PLL_ODIV_SEL))}")
         self.chipdb.get_pll_attr_val(AttrVal('ODIV', odiv), av)
 
         dyn_idiv_sel = cell_parms.get('DYN_IDIV_SEL', 'FALSE').upper()
