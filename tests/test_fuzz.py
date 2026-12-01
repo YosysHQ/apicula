@@ -51,16 +51,18 @@ KNOWN = [
     # Apicula
     ('IBUF|OBUF|TBUF|IOBUF', ALL, any_params,
      IO_ATTRS + '; unused-I/O bank fuses differ; SSTL/HSTL inputs decode as outputs; one IO_TYPE per bank, where '
-     'the vendor allows any standard of one voltage; #433: without IO_TYPE gowin_pack makes an output LVCMOS12, '
-     'the vendor LVCMOS18 on GW1N/GW2A and LVCMOS33 on GW5A'),
+     'the vendor allows any standard of one voltage'),
     ('IO_BANK', ALL, lambda p: len({a['IO_TYPE'] for _, a in bank_buffers(p) if 'IO_TYPE' in a}) > 1,
      'one IO_TYPE per bank: gowin_pack stops with "IO_TYPE conflict" on standards the vendor accepts together'),
-    ('IO_BANK', ALL, lambda p: any(prim != 'IBUF' and 'IO_TYPE' not in a for prim, a in bank_buffers(p)),
-     '#433: an output without IO_TYPE is LVCMOS12 in gowin_pack, LVCMOS18 or LVCMOS33 in the vendor'),
+    ('IO_BANK', 'GW1N',
+     lambda p: any(prim != 'IBUF' and not {'DRIVE', 'IO_TYPE'} & set(a) for prim, a in bank_buffers(p)),
+     'an output without DRIVE or IO_TYPE: gowin_pack drives 8, the vendor the default IO_TYPE\'s default drive '
+     '(initialPioAttribute @0x1c32ea8, read from code; the per-device values are inferred); the DRIVE/OPENDRAIN '
+     'rows differ on GW1N-9C'),
     ('IO_BANK', ALL, lambda p: any(set(a) - {'IO_TYPE'} for _, a in bank_buffers(p)), IO_ATTRS),
     ('IO_BANK', 'GW5A', any_params,
-     'GW5A I/O: Apicula sets a bank row of a bank of LVCMOS33 inputs, and outputs differ in the IOB PULLMODE, '
-     'SLEWRATE and IOB_UNKNOWN67 rows (replayed on GW5A-25A with LVCMOS33 buffers)'),
+     'GW5A I/O: outputs differ in the IOB PULLMODE, SLEWRATE and IOB_UNKNOWN67 rows, inputs in the HYSTERESIS '
+     'rows, at some sites (replayed on GW5A-25A with LVCMOS33 buffers)'),
     ('(TLVDS|ELVDS)_(IBUF|OBUF|TBUF|IOBUF)', ALL, any_params,
      'differential I/O: placement on true LVDS pins, ELVDS and bank rows; they decode as single-ended'),
     ('TLVDS_(OBUF|TBUF|IOBUF)', 'GW2A', any_params,
@@ -161,10 +163,11 @@ PINNED = [
     ('GW2A-18C', 'OBUF', {'BANK_VCCIO': '3.3', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['IOL47A'], '#433', 'rejected'),
     ('GW2A-18C', 'OBUF', {'IO_TYPE': 'LVCMOS33', 'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'},
      ['IOL47A'], '#433', 'rejected'),
-    # the reporter's working variant: the vendor's default IO_TYPE is LVCMOS18, which fits; gowin_pack's is
-    # LVCMOS12 and it stops with "Default IO_TYPE (LVCMOS12) and BANK_VCCIO conflict"
-    ('GW2A-18C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['IOL47A'], '#433', 'unsupported'),
-    ('GW1N-9C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['26'], '#433', 'unsupported'),
+    # the reporter's working variant: the vendor's default IO_TYPE is LVCMOS18, which fits 1.8
+    ('GW2A-18C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['IOL47A'], '#433', 'ok'),
+    ('GW1N-9C', 'OBUF', {'BANK_VCCIO': '1.8', 'PULL_MODE': 'UP', 'DRIVE': '8'}, ['26'], '#433', 'ok'),
+    # the default IO_TYPE is LVCMOS33 on GW5A; at G10 the IOB rows agree (elsewhere SLEWRATE may differ)
+    ('GW5A-25A', 'OBUF', {}, ['G10'], '#433', 'ok'),
     # buffers that share one explicit IO_TYPE and set nothing else must pass; the draw seldom gives them
     ('GW1N-9C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),
     ('GW2A-18C', 'IO_BANK', BANK_LVCMOS33, None, 'shared-IO_TYPE', 'ok'),

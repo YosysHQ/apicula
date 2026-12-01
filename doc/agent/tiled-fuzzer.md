@@ -24,12 +24,11 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
   - one `IO_TYPE` per bank, where the vendor allows any standards of one
     voltage (SSTL18 with HSTL18, SSTL33 with LVCMOS33), and inputs of another
     voltage (`IO_BANK` cases);
-  - an output without `IO_TYPE` gets LVCMOS12 in `gowin_pack` (#433)
-    (`Device.get_default_io_type`; only `GW5AST_138C` overrides it, with
-    LVCMOS33), LVCMOS18 in the vendor on GW1N/GW2A and LVCMOS33 on GW5A-25A
-    (its `top.io.cst`), so bank and `DRIVE` rows differ, and on GW5A-25A
-    gowin_pack stops with "Default IO_TYPE (LVCMOS12) and BANK_VCCIO
-    conflict" on a `BANK_VCCIO=3.3` the vendor accepts;
+  - an output without `DRIVE` or `IO_TYPE` on GW1N-9C: `gowin_pack` drives 8,
+    the vendor the default `IO_TYPE`'s default drive
+    (`NETLIST::Iobuf::initialPioAttribute @0x1c32ea8`, read from code; the
+    per-device values are inferred), so the `DRIVE,OPENDRAIN` rows differ
+    (`IO_BANK` cases);
   - attribute values the vendor calls illegal for the buffer's `IO_TYPE`
     (CT1108: `DRIVE`, `OPEN_DRAIN`, `HYSTERESIS`, `PULL_MODE`, `BANK_VCCIO`)
     are packed rather than rejected (status `accepted`);
@@ -446,7 +445,7 @@ fails.
 | #622 | GW1N-9C | OBUF LVCMOS33 on pin 80 | CT1136, moves the pad | accepted |
 | #433 | GW2A-18C | OBUF on IOL47A, `BANK_VCCIO=3.3` without `IO_TYPE` | CT1108 | rejected |
 | #433 | GW2A-18C | OBUF on IOL47A, LVCMOS33 with `BANK_VCCIO=1.8` | CT1108 | rejected |
-| #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | unsupported |
+| #433 | GW2A-18C, GW1N-9C | OBUF on IOL47A or pin 26, `BANK_VCCIO=1.8` without `IO_TYPE` | accepts (LVCMOS18) | ok |
 | — | GW1N-9C, GW2A-18C | `IO_BANK`: OBUF, IBUF and IOBUF, all LVCMOS33, on the first free bank | accepts | ok |
 
 ## Adding a primitive
@@ -501,26 +500,27 @@ inferred.
 
 ### I/O standards and IO_BANK
 
-- Without `IO_TYPE` the vendor uses LVCMOS18 on GW1N/GW2A and LVCMOS33 on
-  GW5A-25A (its `top.io.cst`, with an `OBUF` on GW1N-9C, GW2A-18C and
-  GW5A-25A). `gowin_pack` uses LVCMOS12 (#433): bank and IOB `DRIVE` rows
-  differ, and with a `BANK_VCCIO` that fits the vendor's default (1.8 on
-  GW1N-9C and GW2A-18C, 3.3 on GW5A-25A) it stops with "Default IO_TYPE
-  (LVCMOS12) and BANK_VCCIO conflict". Covered by the generic I/O entry and
-  the `IO_BANK` entry; the 1.8 V cases are pinned.
+- Without `IO_TYPE` the vendor uses LVCMOS18, and LVCMOS33 on every GW5A
+  (`NETLIST::Iobuf::initialPioAttribute @0x1c32ea8`, IDE 1.9.10.03; checked
+  in its `top.io.cst` with an `OBUF` on GW1N-9C, GW2A-18C and GW5A-25A), for
+  inputs and outputs alike and whatever `BANK_VCCIO` says. `gowin_pack`
+  follows it (#433). LVCMOS inputs don't set their bank's VCCIO
+  (`setBankVccIo @0x1efaf44`): a bank of inputs only gets 1.2 on GW1N-9C and
+  GW2A-18C and 3.3 on GW5A-25A (`get_input_bank_vccio`, measured). The 1.8 V
+  cases are pinned.
 - The vendor accepts, and `gowin_pack` stops with `IO_TYPE conflict` on,
   LVCMOS33 + SSTL33_I + PCI33 in one bank, an LVCMOS33 output with an LVCMOS18
   input, and an LVDS25 output with LVCMOS33 and LVCMOS25 inputs.
 - `IO_BANK` has KNOWN entries of its own: explicit `IO_TYPE`s that differ (one
-  `IO_TYPE` per bank), an output without `IO_TYPE` (#433), and any attribute
-  besides `IO_TYPE` (the attribute rows and the untraced CT1108 legality
-  table). Buffers that share one explicit `IO_TYPE` and set nothing else must
+  `IO_TYPE` per bank), an output without `DRIVE` or `IO_TYPE` on GW1N, and
+  any attribute besides `IO_TYPE` (the attribute rows and the untraced CT1108
+  legality table). Buffers that share one explicit `IO_TYPE` and set nothing else must
   pass on GW1N and GW2A: an `OBUF`, `IBUF` and `IOBUF`, all LVCMOS33, replay
   `ok` on GW1N-9C and GW2A-18C. On GW5A-25A the same case, two LVCMOS33
-  `IBUF`s and two `IBUF`s without `IO_TYPE` all differ: a bank row of the
-  input-only bank, the outputs' IOB `PULLMODE`/`SLEWRATE`/`IOB_UNKNOWN67`
-  rows, and without `IO_TYPE` the `LVDS_OUT` rows of the bank's unused pins.
-  So `IO_BANK` keeps an `any_params` entry on GW5A.
+  `IBUF`s and two `IBUF`s without `IO_TYPE` replay `ok` on pins G10, L8 and
+  J7, but at other sites the outputs' IOB `PULLMODE`/`SLEWRATE`/`IOB_UNKNOWN67`
+  rows and the inputs' `HYSTERESIS` rows still differ. So `IO_BANK` keeps an
+  `any_params` entry on GW5A.
 - `Sites.iobank` needs a bank with no harness pin and three free pins; on
   GW1N-9C only bank 2 qualifies.
 
