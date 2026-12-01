@@ -1582,7 +1582,7 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
             if not owners:
                 unattributed.setdefault(f'R{r + 1}C{c + 1}', []).append(detail)
             for name in owners:
-                if results[name]['status'] == 'ok':
+                if results[name]['status'] in ('ok', 'decode'):
                     results[name]['status'] = 'mismatch'
                 results[name].setdefault('diffs', {}).setdefault(f'R{r + 1}C{c + 1}', []).append(detail)
     report = {'cases': results, 'unattributed': unattributed}

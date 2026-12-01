@@ -204,6 +204,8 @@ in `gowin_pack` is wrong; if both fail, the default is not the cause.
    placed there, else to the case on the tile, its I/O bank, or the case alone
    in its design. Differences that a design with no cases also shows (the I/O
    harness) are subtracted. Reports name the fuse table rows of each bit.
+   A differing fuse makes an `ok` or a `decode` case a **mismatch**: vendor ≠
+   Apicula, whatever the unpacker read.
 6. **Split.** A design that fails in either flow is split in half until the
    failing case is alone. A design Apicula fails although each of its cases
    passes alone is a failure of its own (a "combination").
