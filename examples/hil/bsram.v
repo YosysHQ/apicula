@@ -136,7 +136,9 @@ module bsram_test #(
 	parameter [15:0] CFG0 = 0,
 	parameter [15:0] CFG1 = 0,
 	parameter [15:0] CFG2 = 0,
-	parameter [15:0] CFG3 = 0
+	parameter [15:0] CFG3 = 0,
+	// Site of configuration 3's cell ("X28Y9/BSRAM"), "" to let nextpnr place it
+	parameter BEL3 = ""
 ) (
 	input wire clk,
 	input wire rst,
@@ -160,7 +162,7 @@ module bsram_test #(
 		else assign pass[16+:16] = 0, dbg[64+:64] = 0;
 		if (CFG2[5:0] && !SMALL) bsram_dut #(.FAM(FAM), .CFG(CFG2)) d2(.clk(clk), .rst(rst), .bus(bus), .pass(pass[32+:16]), .dbg(dbg[128+:64]));
 		else assign pass[32+:16] = 0, dbg[128+:64] = 0;
-		if (CFG3[5:0] && !SMALL) bsram_dut #(.FAM(FAM), .CFG(CFG3)) d3(.clk(clk), .rst(rst), .bus(bus), .pass(pass[48+:16]), .dbg(dbg[192+:64]));
+		if (CFG3[5:0] && !SMALL) bsram_dut #(.FAM(FAM), .CFG(CFG3), .BEL(BEL3)) d3(.clk(clk), .rst(rst), .bus(bus), .pass(pass[48+:16]), .dbg(dbg[192+:64]));
 		else assign pass[48+:16] = 0, dbg[192+:64] = 0;
 	endgenerate
 endmodule
@@ -327,7 +329,9 @@ endmodule
 
 module bsram_dut #(
 	parameter FAM = `BSRAM_FAM_SP,
-	parameter [15:0] CFG = 8
+	parameter [15:0] CFG = 8,
+	// Site of the cell, "" to let nextpnr place it; only DPX9B takes one so far
+	parameter BEL = ""
 ) (
 	input wire clk,
 	input wire rst,
@@ -492,14 +496,19 @@ module bsram_dut #(
 		wire [17:0] douta, doutb;
 		wire [17:0] din = di;
 		// port B writes whole words only
-		if (X9) begin
-			DPX9B #(.READ_MODE0(RMA), .READ_MODE1(RMB), .WRITE_MODE0(WMA), .WRITE_MODE1(WMB),
-			        .BIT_WIDTH_0(W), .BIT_WIDTH_1(W), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000),
-			        .RESET_MODE("SYNC"), `BSRAM_INIT_ROWS)
-			mem(.CLKA(clk), .CEA(cea), .OCEA(ocea), .RESETA(rsta), .WREA(wrea), .ADA(ad), .DIA(din), .DOA(douta),
-			    .BLKSELA(3'b000),
-			    .CLKB(clk), .CEB(ceb), .OCEB(oceb), .RESETB(rstb), .WREB(wreb), .ADB(ad_rd), .DIB(din), .DOB(doutb),
-			    .BLKSELB(3'b000));
+`define BSRAM_DPX9B \
+			DPX9B #(.READ_MODE0(RMA), .READ_MODE1(RMB), .WRITE_MODE0(WMA), .WRITE_MODE1(WMB), \
+			        .BIT_WIDTH_0(W), .BIT_WIDTH_1(W), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000), \
+			        .RESET_MODE("SYNC"), `BSRAM_INIT_ROWS) \
+			mem(.CLKA(clk), .CEA(cea), .OCEA(ocea), .RESETA(rsta), .WREA(wrea), .ADA(ad), .DIA(din), .DOA(douta), \
+			    .BLKSELA(3'b000), \
+			    .CLKB(clk), .CEB(ceb), .OCEB(oceb), .RESETB(rstb), .WREB(wreb), .ADB(ad_rd), .DIB(din), .DOB(doutb), \
+			    .BLKSELB(3'b000))
+		// The same cell with and without BEL: a parameter can't leave out an attribute.
+		if (X9 && BEL != "") begin
+			(* BEL = BEL *) `BSRAM_DPX9B;
+		end else if (X9) begin
+			`BSRAM_DPX9B;
 		end else begin
 			DPB #(.READ_MODE0(RMA), .READ_MODE1(RMB), .WRITE_MODE0(WMA), .WRITE_MODE1(WMB),
 			      .BIT_WIDTH_0(W), .BIT_WIDTH_1(W), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000),
@@ -512,6 +521,8 @@ module bsram_dut #(
 		assign doa = douta;
 		assign dob = doutb;
 	end
+	if (BEL != "" && !(FAM == `BSRAM_FAM_DP && X9))
+		$error("bsram_dut: BEL is only implemented for DPX9B");
 	endgenerate
 
 	// Checks: one per port

@@ -39,14 +39,13 @@ HIL_BATCH_gw2a-c := dsp-mult18x18 io-readback io-startup io-ddr io-ser4
 HIL_BATCH_gw2a-clk-a := osc dqce dcs rpll
 HIL_BATCH_gw2a-clk-b := clkdiv
 HIL_BATCH_gw2a-clk-c := dhcen
-HIL_BATCH_gw2a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp2 bsram-dp bsram-dp16
+HIL_BATCH_gw2a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp bsram-sdp2 bsram-dp bsram-dp16
 HIL_BATCHES_tangnano20k := gw2a-a gw2a-b gw2a-c gw2a-clk-a gw2a-clk-b gw2a-clk-c gw2a-bsram \
 	carry-crt
 # Known broken, in no batch; make hil-tangnano20k-broken runs them.
-# bsram-sdp: SDPX9B byte enables fail at some BSRAM sites, #647.
 # *-bugs: the BSRAM failures of #649; bsram-dp-bugs crashes nextpnr, #650.
 # iob-ireg: the input register in the pad's I/O logic reads 0, #668.
-HIL_BROKEN_tangnano20k := bsram-sdp bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs \
+HIL_BROKEN_tangnano20k := bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs \
 	iob-ireg
 
 HIL_BATCH_gw5a-a := latch lut8 alu rom16 big-shift osc io-readback io-ddr
@@ -418,10 +417,11 @@ hil-%-broken:
 %-tangnano20k.json: %-tangnano20k-synth.json tangnano20k.cst
 	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=tangnano20k.cst
 
-# The rig's Tang Nano 20K writes a byte lane whose byte enable is off at BSRAM
-# site X28Y9 (YosysHQ/apicula#647): the BSRAM batch puts an idle BSRAM there
-# (hil.v) until a second board tells a weak site from a weak die.
-hil-gw2a-bsram-tangnano20k-synth.json: HIL_DEFINES = -D HIL_BLOCK_X28Y9
+# The rig's Tang Nano 20K writes bit 8 of a byte lane whose byte enable is off
+# at BSRAM site X28Y9 when the unused AD[3:2] are low (YosysHQ/apicula#647).
+# nextpnr ties them high since YosysHQ/nextpnr#1962; the BSRAM batch pins
+# bsram-dp16's byte-enable configuration there to keep it that way (hil.v).
+hil-gw2a-bsram-tangnano20k-synth.json: HIL_DEFINES = -D HIL_PIN_X28Y9
 
 %-tangnano20k-synth.json: %.v
 	$(YOSYS) $(HIL_DEFINES) -D LEDS_NR=6 -D OSC_TYPE_OSC -D INV_BTN=1 -D CPU_FREQ=27 -D BAUD_RATE=115200 -D NUM_HCLK=5 -D RISCV_MEM_88K -p "read_verilog $^; synth_gowin -json $@ -family gw2a ${YOSYS_FLAGS}"
