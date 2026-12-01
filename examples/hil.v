@@ -245,14 +245,23 @@ bsram_test #(.FAM(`BSRAM_FAM_DP),
 ) bsram_dp(.clk(clk), .rst(rst), .pass(bsram_dp_pass), .dbg(bsram_dp_dbg));
 `endif
 `ifdef HIL_bsram_dp16
-// DPB/DPX9B 16/18 bit as the old bsram-DPB16 and -DPX9B18, then byte enables and other modes
+// DPB/DPX9B 16/18 bit as the old bsram-DPB16 and -DPX9B18, then byte enables and other modes.
+// HIL_PIN_X28Y9 (the 20K's BSRAM batch) puts the byte enables at site X28Y9,
+// where the rig's Tang Nano 20K writes a disabled lane's bit 8 when the unused
+// AD[3:2] are low (YosysHQ/apicula#647).
+`ifdef HIL_PIN_X28Y9
+`define BSRAM_DP16_BEL3 "X28Y9/BSRAM"
+`else
+`define BSRAM_DP16_BEL3 ""
+`endif
 wire [63:0] bsram_dp16_pass;
 wire [255:0] bsram_dp16_dbg;
 bsram_test #(.FAM(`BSRAM_FAM_DP),
 	.CFG0(`BSRAM_CFG(16, 0, 0, 1, 1, 0, 1, 0)),
 	.CFG1(`BSRAM_CFG(18, 0, 0, 1, 1, 0, 1, 0)),
 	.CFG2(`BSRAM_CFG(16, 1, 0, 2, 0, 1, 0, 0)),
-	.CFG3(`BSRAM_CFG(18, 0, 1, 0, 2, 1, 0, 0))
+	.CFG3(`BSRAM_CFG(18, 0, 1, 0, 2, 1, 0, 0)),
+	.BEL3(`BSRAM_DP16_BEL3)
 ) bsram_dp16(.clk(clk), .rst(rst), .pass(bsram_dp16_pass), .dbg(bsram_dp16_dbg));
 `endif
 `ifdef HIL_bsram_rom_bugs
@@ -299,15 +308,6 @@ wire [255:0] bsram_dp_bugs_dbg;
 bsram_test #(.FAM(`BSRAM_FAM_DP),
 	.CFG0(`BSRAM_CFG(8, 1, 1, 1, 1, 0, 0, 0))
 ) bsram_dp_bugs(.clk(clk), .rst(rst), .pass(bsram_dp_bugs_pass), .dbg(bsram_dp_bugs_dbg));
-`endif
-`ifdef HIL_BLOCK_X28Y9
-// An idle BSRAM that occupies site X28Y9, so that no test is placed there.
-// On the rig's Tang Nano 20K that site writes a byte lane whose byte enable
-// is off (YosysHQ/apicula#647); the Makefile sets this for the 20K BSRAM
-// batch until a second board tells a weak site from a weak die.
-(* keep, BEL = "X28Y9/BSRAM" *)
-SP block_x28y9(.DO(), .DI(32'b0), .BLKSEL(3'b0), .AD(14'b0), .WRE(1'b0),
-	.CLK(1'b0), .CE(1'b0), .OCE(1'b0), .RESET(1'b0));
 `endif
 `ifdef HIL_userflash
 // Erases and programs a page of the user flash on every load: in no batch.
