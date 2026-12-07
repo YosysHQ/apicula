@@ -403,8 +403,8 @@ class Netlist:
                 res = PipDesc.pipre.fullmatch(pip)
                 if res:
                     col, row, dest, src = res.groups()
-                    # nextpnr creates the passtrough LUTs by itself, so skip such pips
-                    if dest.startswith('XD') and src.startswith('F'):
+                    # skip fuse-less internal F->XD and DI->XD links
+                    if dest.startswith('XD') and (src.startswith('F') or src.startswith('DI')):
                         continue
                     if "DUMMY" in pip:
                         continue
@@ -1293,6 +1293,14 @@ class Device:
                 bits |= self.get_alonenode_fuses(tiledata, pip.src, pip.dest)
                 if bits:
                     fuses.append(CellFuseBits(pip.x, pip.y, bits))
+                # On GW1N/GW2A, Gowin EDA pairs `OF<n> -> DI<n>` (wide-mux to
+                # register direct input) with `REG<n%2>_SD = '0'` on the slice.
+                match = re.fullmatch(r'DI([0-5])', pip.dest)
+                if match and pip.src == f'OF{match[1]}':
+                    lane = int(match[1])
+                    self.used_slices.add_slice_attrs(
+                        pip.x, pip.y, lane // 2, lane % 2 == 0, lane % 2 == 1,
+                        [AttrVal(f'REG{lane % 2}_SD', '0')])
         return fuses
 
     def get_isolated_wire_fuses(self, wires: Iterator[WireDesc]) -> list[CellFuseBits]:
