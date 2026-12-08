@@ -894,6 +894,11 @@ class BankDesc:
     def force_bank_vccio(self, vccio: str):
         self.attrs['BANK_VCCIO'] = vccio
 
+    _compatible_io_types = {
+        frozenset({'SSTL', 'SSTL_D'}): 'SSTL',
+        frozenset({'HSTL', 'HSTL_D'}): 'HSTL',
+    }
+
     def check_or_set_attr(self, bel: IoBelDesc, attr: str):
         """ Set bank attr or check for conflict """
         new_val = bel.cell.attrs.get(attr)
@@ -905,6 +910,13 @@ class BankDesc:
                 cur_val = self.attrs.get(attr)
                 if new_val and new_val != cur_val:
                     set_bel = self.set_attr_bels[attr]
+                    if attr == 'IO_TYPE':
+                        promoted = self._compatible_io_types.get(frozenset({cur_val, new_val}))
+                        if promoted and self.get_io_type_vccio(cur_val, set_bel) == self.get_io_type_vccio(new_val, bel):
+                            self.attrs[attr] = promoted
+                            if new_val == promoted:
+                                self.set_attr_bels[attr] = bel
+                            return
                     raise Exception(f"{attr} conflict: X{bel.x}Y{bel.y}/IOB{bel.idx_str} ({bel.cell.name}) is trying to set {new_val} but X{set_bel.x}Y{set_bel.y}/IOB{set_bel.idx_str} ({set_bel.cell.name}) already set {cur_val}")
 
     def check_for_vccio_conflict(self, default_io_type: str):
@@ -934,22 +946,47 @@ class BankDesc:
         self.check_or_set_attr(bel, 'PULL_STRENGTH')
         if not bel.is_diff_io():
             self.check_or_set_attr(bel, 'IO_TYPE')
-            if 'IS_OUTPUT' in bel.flags:
+            if 'IS_OUTPUT' in bel.flags or 'BANK_VCCIO' in bel.cell.attrs:
                 self.check_or_set_attr(bel, 'BANK_VCCIO')
+            if 'IS_OUTPUT' in bel.flags:
                 self.has_outputs = True
         else: # LVDS
             if 'IS_OUTPUT' in bel.flags:
                 if 'IO_TYPE' not in bel.cell.attrs:
-                    if bel.is_mipi:
+                    if bel.is_mipi():
                         io_type = device.get_mipi_io_type()
+                    elif bel.cell.parms.get('DIFF') == 'N':
+                        paired_p = self.get_bel_by_xy(bel.x, bel.y, 'A')
+                        if paired_p and 'IO_TYPE' in paired_p.cell.attrs:
+                            io_type = paired_p.cell.attrs['IO_TYPE']
+                            extra_attrs = {'IO_TYPE': io_type}
+                            if 'PULLMODE' not in bel.cell.attrs and 'PULLMODE' in paired_p.cell.attrs:
+                                extra_attrs['PULLMODE'] = paired_p.cell.attrs['PULLMODE']
+                            bel = IoBelDesc(
+                                bel.x, bel.y, bel.idx_str,
+                                CellDesc(bel.cell.name, bel.cell.typ, bel.cell.parms,
+                                         {**bel.cell.attrs, **extra_attrs}, bel.cell.connections),
+                                {**bel.flags, **({
+                                    'IO_TYPE_VCCIO': paired_p.flags['IO_TYPE_VCCIO']
+                                } if 'IO_TYPE_VCCIO' in paired_p.flags else {})}
+                            )
+                            self.bels[-1] = bel
+                        else:
+                            raise Exception(f"LVDS bel X{bel.x}Y{bel.y}/IOB{bel.idx_str} must have IO_TYPE.")
                     else:
                         raise Exception(f"LVDS bel X{bel.x}Y{bel.y}/IOB{bel.idx_str} must have IO_TYPE.")
                 else:
                     io_type = bel.cell.attrs['IO_TYPE']
-                self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
-                self.has_lvds_outputs = True
-                if bel.is_true_lvds_output():
-                    self.has_true_lvds_outputs = True
+                if io_type in {'SSTL_D', 'HSTL_D', 'LVCMOS_D'}:
+                    self.check_or_set_attr(bel, 'IO_TYPE')
+                    if 'BANK_VCCIO' in bel.cell.attrs:
+                        self.check_or_set_attr(bel, 'BANK_VCCIO')
+                    self.has_outputs = True
+                else:
+                    self.lvds_BANK_VCCIO = self.get_io_type_vccio(io_type, bel)
+                    self.has_lvds_outputs = True
+                    if bel.is_true_lvds_output():
+                        self.has_true_lvds_outputs = True
 
     def get_attrs(self) -> Iterator[AttrVal]:
         for attr, val in self.attrs.items():
@@ -1158,9 +1195,12 @@ class Device:
         orig_io_type = dict(_convert_legacy_io_cell_attr(attr, val) for attr, val in bel.cell.attrs.items()).get('IO_TYPE')
         if orig_io_type in BankDesc._vcc_ios:
             flags['IO_TYPE_VCCIO'] = BankDesc._vcc_ios[orig_io_type]
-        # single ended SSTL and HSTL inputs compare against VREF, which can't be configured yet
+        # On GW5A VREF is not wired to the bank fuses yet; on GW1N/GW2A IO_TYPE=SSTL/HSTL
+        # enables internal VREF automatically, so only warn on explicit non-INTERNAL VREF.
+        vref_val = mod_cell.attrs.get('VREF')
         if (mod_cell.attrs.get('IO_TYPE') in {'SSTL', 'HSTL'} and bel.cell.typ in {'IBUF', 'IOBUF'}
-                and not bel.is_diff_io()):
+                and not bel.is_diff_io()
+                and (isinstance(self, GW5A) or (vref_val and vref_val not in {'INTERNAL', 'OFF'}))):
             print(f"Warning: X{bel.x}Y{bel.y}/IOB{bel.idx_str} ({bel.cell.name}) is a {orig_io_type} input, "
                   "but VREF is not supported: the input has no reference voltage.", file=sys.stderr)
         mod_bel = IoBelDesc(bel.x, bel.y, bel.idx_str, mod_cell, flags)
@@ -1825,10 +1865,13 @@ class Device:
                     bank_desc.set_attr("IO_TYPE", default_io_type)
                 if not bank_desc.has_lvds_outputs:
                     if not bank_desc.bank_vccio:
-                        if bank_desc.has_outputs:
+                        if bank_desc.has_outputs or bank_desc.io_type in {'SSTL', 'SSTL_D', 'HSTL', 'HSTL_D'}:
                             bank_desc.set_bank_vccio_by_io_type(bank_desc.io_type)
                         else:
                             bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                # fusegenMem::setBeforeGw5at138PioPadAttr @0x3081c0b (IDE 1.9.10.03) emits IO_BANK=I50 for HSTL/HSTL_D/SSTL/SSTL_D
+                if not isinstance(self, GW5A) and bank_desc.io_type in {'SSTL', 'SSTL_D', 'HSTL', 'HSTL_D'}:
+                    bank_desc.set_attr("IO_BANK", "I50")
 
     def add_io_to_bank(self, bel: IoBelDesc):
         self.io_banks[self.get_bel_bank(bel)].add_io_bel(self, bel)
@@ -1880,7 +1923,7 @@ class Device:
     def process_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         av = self.set_io_attrvals(bel, self.default_obuf_attrs)
         fuses = []
-        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bel.cell.attrs.get('IO_TYPE') or bank_desc.io_type), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1892,7 +1935,7 @@ class Device:
             io_type = bel.cell.attrs.get('IO_TYPE', self.get_default_io_type())
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bel.cell.attrs.get('IO_TYPE') or bank_desc.io_type), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1900,7 +1943,7 @@ class Device:
     def process_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         av = self.set_io_attrvals(bel, self.default_tbuf_attrs)
         fuses = []
-        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bel.cell.attrs.get('IO_TYPE') or bank_desc.io_type), av)
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
@@ -1908,7 +1951,7 @@ class Device:
     def process_IOBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         if bel.is_i3c_io():
             av = self.set_io_attrvals(bel, self.default_i3c_iobuf_attrs, defaults_only = True)
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bel.cell.attrs.get('IO_TYPE') or bank_desc.io_type), av)
         elif bel.is_mipi_in():
             if bel.idx_str == 'A':
                 av = self.set_io_attrvals(bel, self.default_mipi_iobuf_attrs, defaults_only = True)
@@ -1917,7 +1960,7 @@ class Device:
                 av = self.set_io_attrvals(bel, self.default_mipi_iobuf_attrs, defaults_only = True)
         else:
             av = self.set_io_attrvals(bel, self.default_iobuf_attrs)
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bank_desc.io_type), av)
+            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", bel.cell.attrs.get('IO_TYPE') or bank_desc.io_type), av)
         fuses = []
         self.chipdb.get_iob_attr_val(AttrVal("BANK_VCCIO", bank_desc.bank_vccio), av)
         self.set_iobuf_attrs(bel, av)
@@ -2032,13 +2075,11 @@ class Device:
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': self.get_lvds_bank_vccio()})
+        io_type = bel.cell.attrs.get('IO_TYPE') or self.get_default_elvds_io_type()
+        bank_vccio = bank_desc.bank_vccio if io_type in {'SSTL_D', 'HSTL_D', 'LVCMOS_D'} and bank_desc.bank_vccio else self.get_lvds_bank_vccio()
+        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': bel.cell.attrs.get('DRIVE', '8'), 'BANK_VCCIO': bank_vccio})
         fuses = []
-        io_type = bel.cell.attrs.get('IO_TYPE')
-        if io_type:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
-        else:
-            self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", self.get_default_elvds_io_type()), av)
+        self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         fuses += self.get_iob_fuses(bel.x, bel.y, bel.idx_str, av)
         return fuses
 
@@ -2060,6 +2101,9 @@ class Device:
         self.check_elvds_placement(bel)
 
         av = self.set_io_attrvals(bel, self.default_elvds_iobuf_attrs)
+        # In IDE 1.9.10.03 ELVDS_IOBUF emits PULLMODE fuses only when PULL_MODE is constrained.
+        if 'PULLMODE' in bel.cell.attrs:
+            self.chipdb.get_iob_attr_val(AttrVal("PULLMODE", bel.cell.attrs['PULLMODE']), av)
         fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
         if io_type:
