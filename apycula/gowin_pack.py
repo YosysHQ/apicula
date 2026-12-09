@@ -421,7 +421,7 @@ class Netlist:
         # Therefore, we will postpone their generation until after normal IOs, once the standard has been clarified.
         yield_later = []
 
-        belre = re.compile(r"X(\d+)Y(\d+)/(?:GSR|LUT|DFF|IOB|MUX|ALU|ODDR|OSC[ZFHWOA]?|BUF[GS]|RAM16SDP4|RAM16SDP2|RAM16SDP1|PLL|IOLOGIC|CLKDIV2|CLKDIV|BSRAM|ALU|MULTALU18X18|MULTALU27X18|MULTALU36X18|MULTADDALU18X18|MULTADDALU12X12|MULT36X36|MULT18X18|MULT12X12|MULT9X9|PADD18|PADD9|BANDGAP|DQCE|DCS|USERFLASH|EMCU|DHCEN|MIPI_OBUF|MIPI_IBUF|DLLDLY|PINCFG|PLLA|ADC|GW_JTAG)(\w*)")
+        belre = re.compile(r"X(\d+)Y(\d+)/(?:GSR|LUT|DFF|IOB|MUX|ALU|ODDR|OSC[ZFHWOA]?|BUF[GS]|RAM16SDP4|RAM16SDP2|RAM16SDP1|PLL|IOLOGIC|CLKDIV2|CLKDIV|BSRAM|ALU|MULTALU18X18|MULTALU27X18|MULTALU36X18|MULTADDALU18X18|MULTADDALU12X12|MULT36X36|MULT18X18|MULT12X12|MULT9X9|PADD18|PADD9|BANDGAP|DQCE|DCS|USERFLASH|EMCU|DHCEN|MIPI_OBUF|MIPI_IBUF|DLLDLY|DLL|DQS|PINCFG|PLLA|ADC|GW_JTAG)(\w*)")
         for cell_name, cell_data in self.in_file['modules'][self.top_module_name]['cells'].items():
             cell = self.fill_cell_desc(cell_name, cell_data)
             bel_attr = cell.attrs.get('NEXTPNR_BEL')
@@ -678,7 +678,25 @@ class ChipDB:
         ttyp = self.get_ttyp(x, y)
         if 'HCLK' in self.db.shortval[ttyp]:
             return get_shortval_fuses(self.db, ttyp, av, f'HCLK')
-        return []
+
+    def get_dll_attr_val(self, attrval: AttrVal, av: set[tuple[int, int]]):
+        add_attr_val(self.db, 'DLL', av, attrids.dll_attrids[attrval.attr], attrids.dll_attrvals[attrval.val])
+
+    def get_dll_fuses(self, x: int, y: int, av: set[tuple[int, int]]) -> set[Coord]:
+        ttyp = self.get_ttyp(x, y)
+        if 'DLL0' in self.db.shortval.get(ttyp, {}):
+            return get_shortval_fuses(self.db, ttyp, av, 'DLL0')
+        return set()
+
+    def get_dqs_attr_val(self, attrval: AttrVal, av: set[tuple[int, int]]):
+        add_attr_val(self.db, 'DQS', av, attrids.dqs_attrids[attrval.attr], attrids.dqs_attrvals[attrval.val])
+
+    def get_dqs_fuses(self, x: int, y: int, av: set[tuple[int, int]]) -> set[Coord]:
+        ttyp = self.get_ttyp(x, y)
+        lf = self.db.longfuses.get(ttyp)
+        if lf and 'DQS' in lf:
+            return get_long_fuses(self.db, ttyp, av, 'DQS')
+        return set()
 
     def get_bsram_attr_val(self, attrval: AttrVal, av: set[tuple[int, int]]):
         val = attrval.val
@@ -2665,6 +2683,12 @@ class Device:
         self.error_not_supported_cell_type(bel)
 
     def get_PLLVR_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
+    def get_DLL_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.error_not_supported_cell_type(bel)
+
+    def get_DQS_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         self.error_not_supported_cell_type(bel)
 
     def get_CLKDIV_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
@@ -5359,6 +5383,105 @@ class GW2A(Device):
 
     def get_rPLL_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_pll_handler(bel)
+
+    @staticmethod
+    def _parse_bin_param(raw, default: int = 0) -> int:
+        """Parse an integer or Verilog binary literal parameter value."""
+        s = str(raw).strip().upper()
+        if not s:
+            return default
+        if "'B" in s:
+            return int(s.split("'B", 1)[1], 2)
+        if set(s) <= {'0', '1'} and len(s) > 1:
+            return int(s, 2)
+        return int(s, 0)
+
+    def get_DLL_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        """Pack GW2A DLL fuses from DLL logicinfo / DLL0 shortval.
+
+        Verified against fusegenMem::initDllFusemapInfo (0x30b360c) and gw_sh
+        (IDE 1.9.10.03): CLKSEL=SYSCLK, ROSC=ENABLE, ROUNDOFF=ENABLE, and
+        RSTPOL=NOINV (when RESET is not inverted) are set; DLL_FORCE=1 emits no
+        fuse because processDllValue stores "1"/"0" while initDllFusemapInfo
+        checks == "true" (observed identically in gw_sh 1.9.10.03 and 1.9.11.03).
+        """
+        ttyp = self.chipdb.get_ttyp(bel.x, bel.y)
+        if 'DLL0' not in self.chipdb.db.shortval.get(ttyp, {}):
+            raise Exception(f"No DLL0 fuse table at X{bel.x}Y{bel.y}")
+        parms = bel.cell.parms
+        attrs = [
+            AttrVal('CLKSEL', 'SYSCLK'),
+            AttrVal('ROSC', 'ENABLE'),
+            AttrVal('ROUNDOFF', 'ENABLE'),
+            AttrVal('RSTPOL', 'NOINV'),
+        ]
+        if str(parms.get('SCAL_EN', 'TRUE')).strip().upper() != 'FALSE':
+            attrs.append(AttrVal('CODESCALEN', 'ENABLE'))
+        codescal_map = {
+            '001': 'POS_22', '010': 'POS_33', '011': 'POS_44',
+            '100': 'NEG_11', '101': 'NEG_22', '110': 'NEG_33', '111': 'NEG_44',
+        }
+        codescal = str(parms.get('CODESCAL', '000')).strip()
+        if codescal in codescal_map:
+            attrs.append(AttrVal('CODESCAL', codescal_map[codescal]))
+        if self._parse_bin_param(parms.get('DIV_SEL', '0')):
+            attrs.append(AttrVal('DIVSEL', 'FAST'))
+        av = set()
+        for attrval in attrs:
+            self.chipdb.get_dll_attr_val(attrval, av)
+        bits = self.chipdb.get_dll_fuses(bel.x, bel.y, av)
+        return [CellFuseBits(bel.x, bel.y, bits)] if bits else []
+
+    def get_DQS_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        """Pack GW2A DQS fuses from DQS logicinfo / longfuse.
+
+        Verified against fusegenMem::setDqsAttrInDqs (0x307929e) and
+        setPadAttrInDqs (0x307a2ce) in IDE 1.9.10.03. Note that in IDE
+        1.9.10.03 setDqsAttrInDqs reads Clksrc offsets +0x28 (S_RATE) and
+        +0x38 (DEVICE) instead of +0x30 (GSREN) and +0x40 (HWL), so GSREN=false
+        and HWL=true emit no fuses in 1.9.10.03 (fixed in 1.9.11.03).
+        """
+        ttyp = self.chipdb.get_ttyp(bel.x, bel.y)
+        if 'DQS' not in self.chipdb.db.longfuses.get(ttyp, {}):
+            raise Exception(f"No DQS fuse table at X{bel.x}Y{bel.y}")
+        extra = self.chipdb.db.extra_func.get((bel.y, bel.x), {}).get('dqs', {})
+        parms = bel.cell.parms
+        attrs = [
+            AttrVal('FIFO', 'ENABLE'),
+            AttrVal('MGTEST_READ', 'ENABLE'),
+            AttrVal('MGTEST_WRITE', 'ENABLE'),
+            AttrVal('READ', 'DEL'),
+            AttrVal('WRITE', 'ENABLE'),
+            AttrVal('HOLD', 'ENABLE'),
+            AttrVal('RESET', 'INV'),
+        ]
+        if extra.get('is_far'):
+            attrs.append(AttrVal('DLLCODEMUX', 'CODE1'))
+        if self._parse_bin_param(parms.get('FIFO_MODE_SEL', '0')):
+            attrs.append(AttrVal('CENTEREDRX', 'ENABLE'))
+            attrs.append(AttrVal('MODE', 'GDDR'))
+        dqs_mode_map = {
+            'X2_DDR2':     AttrVal('MODE_MDDRX2', 'DDR2'),
+            'X2_DDR3':     AttrVal('MODE_MDDRX2', 'DDR3'),
+            'X2_DDR3_EXT': AttrVal('MODE_MDDRX2', 'DDRX2'),
+            'X4':          AttrVal('MODE_MDDRX4', 'DDR3'),
+        }
+        dqs_mode = str(parms.get('DQS_MODE', 'X1')).strip().upper()
+        if dqs_mode in dqs_mode_map:
+            attrs.append(dqs_mode_map[dqs_mode])
+        rd_pntr_map = {
+            1: AttrVal('FIFORD', '0'),
+            2: AttrVal('FIFORD', '1'),
+            4: AttrVal('FIFORD', '2'),
+        }
+        rd_pntr = self._parse_bin_param(parms.get('RD_PNTR', '0'))
+        if rd_pntr in rd_pntr_map:
+            attrs.append(rd_pntr_map[rd_pntr])
+        av = set()
+        for attrval in attrs:
+            self.chipdb.get_dqs_attr_val(attrval, av)
+        bits = self.chipdb.get_dqs_fuses(bel.x, bel.y, av)
+        return [CellFuseBits(bel.x, bel.y, bits)] if bits else []
 
     def get_permitted_pll_freqs(self) -> tuple[float, float, float, float, float]:
         """ (max_in, max_out, min_out, max_vco, min_vco) """
