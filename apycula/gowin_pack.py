@@ -1725,7 +1725,17 @@ class Device:
 
     def get_default_io_type(self) -> str:
         """ Default IO_TYPE """
-        return "LVCMOS12"
+        # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03), inputs and outputs alike
+        return "LVCMOS18"
+
+    def get_input_bank_vccio(self) -> str:
+        """ BANK_VCCIO of a bank with only inputs """
+        # LVCMOS inputs don't set their bank's VCCIO (setBankVccIo @0x1efaf44, IDE 1.9.10.03);
+        # the unset bank's VCCIO was measured as 1.2 (vendor pnr reports, IDE 1.9.10.03) on
+        # GW1N-1, GW1NZ-1, GW1N-4, GW1NS-4, GW1N-9, GW1N-9C, GW2A-18 and GW2A-18C. setBankVccIo
+        # does set it for SSTL/HSTL inputs; this still gives every input-only bank 1.2, as
+        # gowin_pack did before #433.
+        return "1.2"
 
     def get_default_elvds_io_type(self) -> str:
         """ Default IO_TYPE """
@@ -1828,7 +1838,7 @@ class Device:
                         if bank_desc.has_outputs:
                             bank_desc.set_bank_vccio_by_io_type(bank_desc.io_type)
                         else:
-                            bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                            bank_desc.force_bank_vccio(self.get_input_bank_vccio())
 
     def add_io_to_bank(self, bel: IoBelDesc):
         self.io_banks[self.get_bel_bank(bel)].add_io_bel(self, bel)
@@ -5655,6 +5665,17 @@ class GW5A(Device):
         """ Default IO_TYPE for unused IO """
         return "LVCMOS33"
 
+    def get_default_io_type(self) -> str:
+        """ Default IO_TYPE """
+        # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03): LVCMOS33 on every GW5A
+        return "LVCMOS33"
+
+    def get_input_bank_vccio(self) -> str:
+        """ BANK_VCCIO of a bank with only inputs """
+        # see Device.get_input_bank_vccio; measured as 3.3 on GW5A-25A, GW5AT-60B and
+        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03)
+        return "3.3"
+
     def get_unused_io_attrvals(self, io_cfg: IoCfg, bank_desc: BankDesc) -> list[AttrVal]:
         """ Attributes for unused IO """
         attrvals = [AttrVal('OPENDRAIN', 'OFF'), AttrVal('IO_TYPE', bank_desc.io_type)]
@@ -7208,13 +7229,6 @@ class GW5AST_138C(GW5A):
         # XXX
         # add CPU + MSSPI pin usage - IOB175B
         return attrvals
-
-    #==============================
-    #========== IO
-    #==============================
-    def get_default_io_type(self) -> str:
-        """ Default IO_TYPE """
-        return "LVCMOS33"
 
     # debug
     def __repr__(self):
