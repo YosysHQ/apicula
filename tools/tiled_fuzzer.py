@@ -47,14 +47,21 @@ import collections
 import concurrent.futures
 import copy
 import functools
+import gzip
+import hashlib
+import io
 import itertools
 import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import types
+import zlib
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
@@ -450,14 +457,130 @@ def netlist(batch, spec, pins, harness_io_type=None):
 
 # ---------------------------------------------------------------- flows
 
-def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=()):
+def vendor_pnr(mod, cst, vendor_device, part, iob_regs=()):
     pnr = codegen.Pnr()
     pnr.device, pnr.partnumber, pnr.netlist, pnr.cst = vendor_device, part, mod, cst
     for mode in iob_regs:
         pnr.opt.options[f'{mode}_in_iob'] = '1'
-    os.makedirs(workdir, exist_ok=True)
+    return pnr
+
+
+def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=(), cache=None):
+    """Vendor place and route in `workdir`. With a `cache` directory, a run
+    whose inputs were seen before is copied from there instead: the vendor is
+    deterministic, so the workdir looks as if gw_sh had run."""
+    pnr = vendor_pnr(mod, cst, vendor_device, part, iob_regs)
+    # empty, so that the workdir (and a cache entry) holds this run's files only
+    shutil.rmtree(workdir, ignore_errors=True)
+    os.makedirs(workdir)
+    key = cache and vendor_key(pnr, ide_identity(pnr.gowinhome, vendor_device))
+    if key and restore_vendor(cache, key, workdir):
+        return pnr.result(os.path.abspath(workdir))
     with open(os.path.join(workdir, 'gw_sh.log'), 'w') as log:
-        return pnr.run_pnr(workdir=workdir, stdout=log)
+        res = pnr.run_pnr(workdir=workdir, stdout=log)
+    # not killed by a signal, and not failed for a reason outside the design
+    if key and pnr.returncode >= 0 and cacheable(workdir):
+        store_vendor(cache, key, workdir)
+    return res
+
+
+def cacheable(workdir):
+    """Whether the vendor run in `workdir` gave an answer about the design: a
+    bitstream, or a rejection (an ERROR line in its log). Any other run (no
+    log, a crash, a licence or disk failure) says nothing about the design."""
+    pnr = os.path.join(workdir, 'impl/pnr')
+    if os.path.exists(os.path.join(pnr, 'top.fs')):
+        return True
+    try:
+        with open(os.path.join(pnr, 'top.log'), errors='replace') as f:
+            return any(line.startswith('ERROR') for line in f)
+    except FileNotFoundError:
+        return False
+
+
+VENDOR_CACHE_FORMAT = 1  # bump when what an entry holds changes
+WORKDIR_MARK = b'@VENDOR_WORKDIR@'
+
+
+@functools.cache
+def ide_identity(gowinhome, vendor_device):
+    """Hash of the IDE files gw_sh reads for `vendor_device` (traced with
+    strace on IDE 1.9.10.03): gw_sh, the libraries next to libgowin.so and
+    the device data; and the C library's version."""
+    ide = os.path.join(gowinhome, 'IDE')
+    def files(d):
+        return sorted(os.path.join(d, n) for n in os.listdir(d) if os.path.isfile(os.path.join(d, n)))
+    paths = [os.path.join(ide, 'bin/gw_sh'), *files(os.path.join(ide, 'lib')),
+             os.path.join(ide, 'data/device/device_info.csv'), os.path.join(ide, 'share/device/device_info.csv'),
+             os.path.join(ide, 'share/device/pn_voltage.csv'), *files(os.path.join(ide, 'share/device', vendor_device))]
+    h = hashlib.sha256(os.confstr('CS_GNU_LIBC_VERSION').encode())
+    for path in paths:
+        with open(path, 'rb') as f:
+            h.update(os.path.relpath(path, ide).encode() + b'\0' + hashlib.sha256(f.read()).digest())
+    return h.hexdigest()
+
+
+def vendor_key(pnr, ide):
+    """Cache key of a vendor run: `ide` (ide_identity) and the files gw_sh
+    reads as run_pnr writes them (netlist, constraints, run.tcl with its
+    options, device and part), without the workdir's path."""
+    texts = []
+    for write in (pnr.netlist.write, pnr.cst.write, lambda f: pnr.write(f, cst='top.cst', netlist='top.v')):
+        f = io.StringIO()
+        write(f)
+        texts.append(f.getvalue())
+    return hashlib.sha256(json.dumps([VENDOR_CACHE_FORMAT, ide, texts]).encode()).hexdigest()
+
+
+def store_vendor(cache, key, workdir):
+    """Save the vendor workdir as <key>.tar.gz, with its path replaced by
+    WORKDIR_MARK. Written to a temporary file and renamed, so that a reader
+    sees a whole entry or none."""
+    os.makedirs(cache, exist_ok=True)
+    mark = os.path.abspath(workdir).encode()
+    fd, tmp = tempfile.mkstemp(dir=cache, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as f, tarfile.open(fileobj=f, mode='w:gz') as tar:
+            for root, dirs, names in os.walk(workdir):
+                for name in sorted(dirs) + sorted(names):
+                    path = os.path.join(root, name)
+                    info = tarfile.TarInfo(os.path.relpath(path, workdir))
+                    info.mode = os.stat(path).st_mode & 0o777
+                    data = b''
+                    if name in dirs:
+                        info.type = tarfile.DIRTYPE
+                    else:
+                        with open(path, 'rb') as g:
+                            data = g.read().replace(mark, WORKDIR_MARK)
+                        info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+        os.replace(tmp, os.path.join(cache, key + '.tar.gz'))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def restore_vendor(cache, key, workdir):
+    """Write the cached run `key` into the (empty) workdir; False if there is
+    none or it can't be read."""
+    try:
+        # gzip checks the whole entry's CRC before anything is written
+        with open(os.path.join(cache, key + '.tar.gz'), 'rb') as f:
+            data = gzip.decompress(f.read())
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            files = [(m, m.isfile() and tar.extractfile(m).read()) for m in tar.getmembers()]
+    except (OSError, EOFError, tarfile.TarError, zlib.error):
+        return False
+    mark = os.path.abspath(workdir).encode()
+    for info, data in files:  # a directory comes before its files
+        path = os.path.join(workdir, info.name)
+        if info.isdir():
+            os.makedirs(path)
+        else:
+            with open(path, 'wb') as f:
+                f.write(data.replace(WORKDIR_MARK, mark))
+        os.chmod(path, info.mode)
+    return True
 
 
 def run_apicula(workdir, mod, cst, names, device, part, iob_regs=()):
@@ -1442,13 +1565,14 @@ def apicula_errors(log):
         return [line.strip() for line in f if 'ERROR' in line or _apicula_error.match(line)]
 
 
-def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=None):
+def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=None, vendor_cache=None):
     vendor_device, part, _ = DEVICES[device]
     mod, cst, names, wiring = netlist(batch, spec, pins, harness_io_type)
     # IOB_* cases: ask both tools to pack registers into I/O logic. Only those
     # cases put a flip-flop next to a buffer, so no other case is affected.
     iob_regs = sorted({case.prim[4:].lower() for case, _ in batch if case.site == 'iobreg'})
-    vendor = functools.partial(run_vendor, os.path.join(workdir, 'vendor'), mod, cst, vendor_device, part, iob_regs)
+    vendor = functools.partial(run_vendor, os.path.join(workdir, 'vendor'), mod, cst, vendor_device, part, iob_regs,
+                               vendor_cache)
 
     def apicula():
         try:
@@ -1720,10 +1844,11 @@ def pinned_case(device, prim, params, pads=None):
     return case, places[0] if len(places) == 1 else (*places[0][:3], [p[3] for p in places])
 
 
-def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=print):
+def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=print, vendor_cache=None):
     """Run the fuzzer on `device`: `count` cases of each primitive (default
     all, see primitives()), or the (case, site) pairs of `replay`, one per
-    design. Writes reports to `out` and returns a Run."""
+    design. Writes reports to `out` and returns a Run. `vendor_cache` is a
+    directory of earlier vendor runs to reuse and add to (see run_vendor)."""
     vendor_device, part, package = DEVICES[device]
     db = load_db(device)
     spec = ps.Primitives(device, vendor_device)
@@ -1746,7 +1871,8 @@ def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=prin
     baselines = {}
     for vccio in dict.fromkeys(io_class(b, device) for b in batches):
         io_type = HARNESS_IO_TYPE.get(vccio)
-        _, b = run_batch(device, db, spec.spec, pins, [], os.path.join(out, f'baseline_{io_type}'), None, io_type)
+        _, b = run_batch(device, db, spec.spec, pins, [], os.path.join(out, f'baseline_{io_type}'), None, io_type,
+                         vendor_cache)
         if b is None:
             raise RuntimeError(f'the harness alone ({io_type}) failed in the vendor flow')
         baselines[vccio] = b
@@ -1754,7 +1880,7 @@ def fuzz(device, out, count=2, seed=0, jobs=1, prims=None, replay=None, log=prin
     def run(i, batch):
         vccio = io_class(batch, device)
         report, _ = run_batch(device, db, spec.spec, pins, batch, os.path.join(out, i),
-                              baselines[vccio], HARNESS_IO_TYPE.get(vccio))
+                              baselines[vccio], HARNESS_IO_TYPE.get(vccio), vendor_cache)
         with open(os.path.join(out, i, 'report.json'), 'w') as f:
             json.dump(report, f, indent=1)
         return report
@@ -1826,9 +1952,14 @@ def main(argv):
     ap.add_argument('--replay', nargs='*', help="failing cases' JSON files (<status>_<name>.json) to run, one per design")
     ap.add_argument('-o', '--out', default='fuzz-out')
     ap.add_argument('-j', '--jobs', type=int, default=1, help='designs run at the same time')
+    ap.add_argument('--vendor-cache', metavar='DIR', default=os.environ.get('APICULA_VENDOR_CACHE'),
+                    help='reuse vendor runs saved in DIR, and save new ones (default: $APICULA_VENDOR_CACHE)')
+    ap.add_argument('--no-vendor-cache', dest='vendor_cache', action='store_const', const=None,
+                    help='always run the vendor')
     args = ap.parse_args(argv)
     replay = args.replay and [load_case(path) for path in args.replay]
-    result = fuzz(args.device, args.out, args.count, args.seed, args.jobs, args.prims, replay)
+    result = fuzz(args.device, args.out, args.count, args.seed, args.jobs, args.prims, replay,
+                  vendor_cache=args.vendor_cache)
     print('summary:', dict(collections.Counter(r['status'] for r in result.cases)),
           f'unattributed tiles: {len(result.unattributed)},',
           f'failing combinations whose cases pass alone: {sum(c["alone_ok"] for c in result.combinations)}')

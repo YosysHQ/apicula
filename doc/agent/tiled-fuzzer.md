@@ -372,6 +372,45 @@ GW1N-9C, GW2A-18C and GW5A-25A in the `pepijndevos/apicula:1.9.10.03` image,
 with the dev Yosys and nextpnr that workflow builds in the same image, the
 chipdb from the `python-dist` wheel, pinned Hypothesis and a fixed seed.
 
+### Vendor cache
+
+`--vendor-cache DIR` (pytest: the same option; both default to
+`$APICULA_VENDOR_CACHE`) reuses vendor runs: a design whose vendor inputs were
+seen before is not run again, its saved vendor workdir is copied in instead.
+It is off by default, and `--no-vendor-cache` or an empty setting turns it off.
+The vendor is deterministic (repeated inputs gave byte-identical bitstreams
+apart from the timestamp), so a cached run looks as if `gw_sh` had run: the
+whole workdir (`run.tcl`, `top.v`, `top.cst`, `gw_sh.log`, `impl/pnr/*`) is
+restored, with the workdir's path in the logs and reports put back. Only
+runs that answer something about the design are cached: runs with a bitstream
+and rejections (no bitstream, `ERROR` lines in `impl/pnr/top.log`). Any other
+run (no log, a crash, a licence or disk failure, a `gw_sh` killed by a signal)
+is not, so it is retried next time instead of replaying as a silent `invalid`.
+
+The key (`vendor_key`) is a hash of what `gw_sh` reads: the netlist,
+constraints and `run.tcl` as `run_pnr` writes them (options, `*_in_iob`,
+device and part), without the workdir's path; and the IDE (`ide_identity`):
+`IDE/bin/gw_sh`, every file in `IDE/lib`, the device CSVs and
+`IDE/share/device/<device>/*`, which is what `strace` shows it opening on IDE
+1.9.10.03 for GW1NR-9C, GW2A-18C and GW5A-25A, plus the C library version.
+`<device>` is the vendor's device name (`DEVICES[dev][0]`: GW1NR-9C for
+GW1N-9C), not the fuzzer's. `codegen.Pnr` reads no other input (`GOWINHOME`
+only locates the IDE). The rest of what `gw_sh` touches is left out of the
+key: of the environment it reads the locale, but Qt resets `LC_NUMERIC` to C
+(traced with a `getenv`/`setlocale` shim), and the other variables are
+Qt/GLib/Tcl debug knobs or `HOME`; the GUI and font libraries, `qt.conf` and
+the `LD_PRELOAD`ed `libfontconfig` are display plumbing (inferred, not
+traced); `/dev/urandom` (GW5A) and `/proc/meminfo` do not change the result
+(two uncached GW5A-25A runs gave identical bitstreams). Changing what an entry
+holds means bumping `VENDOR_CACHE_FORMAT`.
+
+An entry is one `<key>.tar.gz`, written to a temporary file in `DIR` and
+renamed, so parallel jobs and processes see a whole entry or none; one that
+fails to decompress is a miss. A process killed while storing leaves a
+`tmp*.tmp` behind; nothing reads those, and they can be deleted. Nothing is
+ever evicted: delete `DIR` to start over. Default off because of that, and
+because CI starts from an empty container anyway.
+
 ## Known bugs
 
 A property test marks a known bug by the region of inputs that triggers it,
