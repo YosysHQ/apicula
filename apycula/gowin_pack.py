@@ -1731,7 +1731,8 @@ class Device:
     def get_input_bank_vccio(self) -> str:
         """ BANK_VCCIO of a bank with only inputs """
         # LVCMOS inputs don't set their bank's VCCIO (setBankVccIo @0x1efaf44, IDE 1.9.10.03);
-        # the unset bank's rows were measured as 1.2 on GW1N-9C and GW2A-18C. setBankVccIo
+        # the unset bank's VCCIO was measured as 1.2 (vendor pnr reports, IDE 1.9.10.03) on
+        # GW1N-1, GW1NZ-1, GW1N-4, GW1NS-4, GW1N-9, GW1N-9C, GW2A-18 and GW2A-18C. setBankVccIo
         # does set it for SSTL/HSTL inputs; this still gives every input-only bank 1.2, as
         # gowin_pack did before #433.
         return "1.2"
@@ -5667,6 +5668,12 @@ class GW5A(Device):
         # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03): LVCMOS33 on every GW5A
         return "LVCMOS33"
 
+    def get_input_bank_vccio(self) -> str:
+        """ BANK_VCCIO of a bank with only inputs """
+        # see Device.get_input_bank_vccio; measured as 3.3 on GW5A-25A, GW5AT-60B and
+        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03)
+        return "3.3"
+
     def get_unused_io_attrvals(self, io_cfg: IoCfg, bank_desc: BankDesc) -> list[AttrVal]:
         """ Attributes for unused IO """
         attrvals = [AttrVal('OPENDRAIN', 'OFF'), AttrVal('IO_TYPE', bank_desc.io_type)]
@@ -6354,11 +6361,6 @@ class GW5A_25A(GW5A):
     #==============================
     #========== IO
     #==============================
-    def get_input_bank_vccio(self) -> str:
-        """ BANK_VCCIO of a bank with only inputs """
-        # see Device.get_input_bank_vccio; measured as 3.3 on GW5A-25A
-        return "3.3"
-
     def do_not_touch_io(self, x: int, y: int, idx_str: str) -> bool:
         """ Do not set fuses for this IO """
         for adc_io in self.adc_ios:
@@ -7225,14 +7227,6 @@ class GW5AST_138C(GW5A):
         # XXX
         # add CPU + MSSPI pin usage - IOB175B
         return attrvals
-
-    #==============================
-    #========== IO
-    #==============================
-    def get_input_bank_vccio(self) -> str:
-        """ BANK_VCCIO of a bank with only inputs """
-        # not measured on this device: kept at the 3.3 its former default IO_TYPE (LVCMOS33) gave
-        return "3.3"
 
     # debug
     def __repr__(self):

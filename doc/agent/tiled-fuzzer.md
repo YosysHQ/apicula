@@ -505,8 +505,10 @@ inferred.
   in its `top.io.cst` with an `OBUF` on GW1N-9C, GW2A-18C and GW5A-25A), for
   inputs and outputs alike and whatever `BANK_VCCIO` says. `gowin_pack`
   follows it (#433). LVCMOS inputs don't set their bank's VCCIO
-  (`setBankVccIo @0x1efaf44`): a bank of inputs only gets 1.2 on GW1N-9C and
-  GW2A-18C and 3.3 on GW5A-25A (`get_input_bank_vccio`, measured). The 1.8 V
+  (`setBankVccIo @0x1efaf44`): a bank of inputs only gets 1.2 on every GW1N
+  and GW2A and 3.3 on every GW5A (`get_input_bank_vccio`; measured from the
+  vendor's pnr reports on GW1N-1, GW1NZ-1, GW1N-4, GW1NS-4, GW1N-9, GW1N-9C,
+  GW2A-18, GW2A-18C, GW5A-25A, GW5AT-60B and GW5AST-138C). The 1.8 V
   cases are pinned.
 - The vendor accepts, and `gowin_pack` stops with `IO_TYPE conflict` on,
   LVCMOS33 + SSTL33_I + PCI33 in one bank, an LVCMOS33 output with an LVCMOS18
