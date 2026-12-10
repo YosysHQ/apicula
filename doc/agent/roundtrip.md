@@ -99,8 +99,7 @@ for them, differ there (`dependent()`). `node-alias` is tested the same way
 on the points left. Every other undriven
 wire is shared by both copies, so a point that depends on it is unexplained:
 a pip that `gowin_pack` drops, or a chain head that reads its carry-in
-(#541's `0x505a` head did). Three sabotage runs check this, the last one
-`lost-alu` (below):
+(#541's `0x505a` head did). Three sabotage runs check this:
 
 - unpack's RAW ALU decode with a wrong carry-out: `alu` fails hard on both
   devices. The first classifier excused it as a gap, through the chain head's
@@ -114,8 +113,7 @@ a pip that `gowin_pack` drops, or a chain head that reads its carry-in
 - the ALU mode of slice 1 (ALU2/3) lost, on either side: `gowin_pack` not
   writing `MODE=ALU`, or `gowin_unpack` skipping its ALU decode. On GW1N-9C
   `alu` (seed 6, 12 designs) both fail hard, 10 designs each, with every
-  missing ALU unexplained. The first `lost-alu` rule (no ALU cell at the bel)
-  xfailed both as #685; the kind now reads the slice's mode fuses.
+  missing ALU unexplained.
 
 Classified points are dropped and the miter rerun, so a known gap in one point
 cannot hide a miscompute in another. A miscompute in a point that also depends
@@ -130,7 +128,6 @@ its `KNOWN` map:
 | `unpack-gap` | the point's gate value depends on undriven wires of #585's classes | #585 |
 | `lost-iob-reg` | the gold register nextpnr packed into a pad's IOLOGIC (`IREG_TYPE`/`OREG_TYPE`/`TREG_TYPE` of its kind, on its Q or D net) has no counterpart | #668 |
 | `iobuf-elvds` | a buffer on either pad of a tile whose IOBB fuse table has a key that is `IOBUF_MIPI_LP=ENABLE` alone (every top-row I/O tile of GW1N-9C) has no twin, and the tile unpacks as one `ELVDS_<type>` on pad A | #672 |
-| `lost-alu` | the gold side's cone has an ALU with no unpacked ALU at its bel, and its slice's `CLS` fuses, parsed as unpack parses them, have `MODE_5A_<k%2>=ALU` and not `MODE=ALU` (the GW5A encoding, which unpack doesn't read). A missing ALU whose slice has no such fuse is unexplained | #685 |
 | `node-alias` | the point's gate value depends on a `` `define `` alias a cell port names without the backtick | #685 |
 | `unbonded-pad` | the unpacked netlist has an output buffer on a pad the package doesn't bond (GW5A-25A's IOB65B, set in every bitstream, the IDE's too) | #685 |
 
@@ -209,7 +206,8 @@ control on, so there the test catches only crashes and unexplained
 differences. A sabotage run (one LUT inverted in the unpacked netlist of
 designs that xfail, up to 8 LUTs each) was caught in `ff` (4 of 4) and
 `ioreg` (2 of 2), and missed in `logic` (4 of 4, excused by `node-alias`) and
-`alu` (1 of 1, `lost-alu`).
+`alu` (1 of 1, `lost-alu`, a kind since removed: unpack now decodes GW5A
+ALUs).
 
 nextpnr runs with `--timing-allow-fail`: the round trip checks function, and
 5 of 75 GW5A-25A `alu` designs at seeds 1 and 2 (a clock through logic) fail
@@ -270,8 +268,7 @@ Known issues also hide bugs behind them until they are fixed:
 - a register lost to #668 frees its Q, so a miscompute anywhere in the cone
   that reads it is excused with it; and `lost-iob-reg` takes nextpnr's IOLOGIC
   cell from the pnr JSON, without reading the IOLOGIC fuses in the bitstream;
-- on GW5A-25A, #685: a point whose cone holds an undecoded ALU is excused
-  whole (`lost-alu`), and a free IOBB pad frees everything it feeds
+- on GW5A-25A, #685: a free IOBB pad frees everything it feeds
   (`node-alias`), so a LUT inverted there goes unseen (the sabotage run
   above);
 - `unbonded-pad` excuses an output buffer on any unbonded pad, on any device,
