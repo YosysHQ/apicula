@@ -240,12 +240,20 @@ def io_class(batch, device):
     return next((ps.io_vccio(c, device) for c, _ in batch if KINDS[c.site].batch == 'io'), None)
 
 
+def dsp_group(case):
+    """The DSP cases that may share a design. The vendor and nextpnr pack
+    several cases into one block, and nextpnr fails on most mixes of the other
+    DSP primitives (more than 4 RESET networks, two nets on one source wire),
+    so those get designs of one primitive each."""
+    return 'MULT/PADD' if case.prim in ('MULT9X9', 'MULT18X18', 'PADD9', 'PADD18') else case.prim
+
+
 def allocate(cases, sites, device):
     """Split cases into batches and give each a site. Returns [[(case, site), ...]]."""
     queues = collections.defaultdict(list)
     for case in cases:
         queues[case.site].append(case)
-    queues['dsp'].sort(key=lambda case: case.prim)
+    queues['dsp'].sort(key=dsp_group)
     by_batch = lambda b: [k for k, kind in KINDS.items() if kind.batch == b]
     # alone: one per design, placed by the tools
     batches = [[(case, None)] for k in by_batch('alone') for case in queues.pop(k, [])]
@@ -304,11 +312,9 @@ def allocate(cases, sites, device):
                 break
         for k in by_batch('shared'):
             if k == 'dsp':
-                # DSP cases of one primitive per design: the vendor and nextpnr
-                # pack several into one block, whose macro-wide rows (PRAD_FBB1,
-                # IRMATCH) every case in it then owns
-                prim = queues[k][-1].prim if queues[k] else None
-                batch += [(queues[k].pop(), site) for site in sites.dsp if queues[k] and queues[k][-1].prim == prim]
+                # DSP cases of one group per design (see dsp_group)
+                group = dsp_group(queues[k][-1]) if queues[k] else None
+                batch += [(queues[k].pop(), site) for site in sites.dsp if queues[k] and dsp_group(queues[k][-1]) == group]
             elif k not in ('lut', 'dff'):
                 batch += [(queues[k].pop(), site) for site in getattr(sites, k) if queues[k]]
         batch += [(queues[k].pop(), None) for k in by_batch('single') if queues[k]]
@@ -720,8 +726,9 @@ def bit_owner(db, r, c, bit):
             if bel.startswith('LUT'):
                 for bits in b.flags.values():
                     own.update(dict.fromkeys(bits, bel))
+        # GW1N/GW2A DSP: each bit is in the table of one macro, DSP0 or DSP1
         for name, rows in db.shortval.get(ttyp, {}).items():
-            if name in ('IOLOGICA', 'IOLOGICB'):
+            if name in ('IOLOGICA', 'IOLOGICB', 'DSP0', 'DSP1'):
                 for bits in rows.values():
                     own.update(dict.fromkeys(bits, name))
         # I/O: bits in only one of the IOBA and IOBB tables belong to that bel
@@ -1133,8 +1140,10 @@ class Ssram(Kind):
 
 class Dsp(Kind):
     """A DSP block, (row, col, 'DSP', n): the n-th of its row, as the vendor's
-    DSP_R<row>[n]. DSP clusters get DUMMY_CELLs that stay unplaced with a BEL,
-    so nextpnr places them. gowin_unpack decodes fuse-level modes only."""
+    DSP_R<row>[n]. Once placed in a macro, 'DSP0' or 'DSP1', the macro's fuse
+    table, which owns the case's differences. DSP clusters get DUMMY_CELLs that
+    stay unplaced with a BEL, so nextpnr places them. gowin_unpack decodes
+    fuse-level modes only."""
     placement = 'nextpnr'
 
     def source(self, case, port, conns):
@@ -1176,7 +1185,7 @@ class Dsp(Kind):
             loc = f'R{row + 1}C{col + 1}[{macro}][{letters[int(slot)]}]'
         elif macro.isdigit():
             loc += f'[{"AB"[int(macro)]}]'
-        return (row, col, 'DSP', n), loc
+        return (row, col, f'DSP{macro}' if macro.isdigit() else 'DSP', n), loc
 
 
 class Bsram(Kind):
@@ -1611,13 +1620,16 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
             vres, ares = vfut.result(), afut.result()
     errs = vres.errs if vres else vendor_errors(workdir)
     rejected = {name: why for name in names if (why := rejections(errs, name))}
-    if rejected and not alone:
+    # a case the vendor moved off its constraint leaves its fuses at a site of
+    # its choosing, under other cases or none: judge it alone, by the move
+    moved = [m for (n, code), ms in errs.items() if n in names and code in INVALID_CODES for m in ms]
+    if (rejected or moved) and not alone:
         # judge each case alone: a rejection can name an innocent case (CT1136
         # names the pad that loses the bank voltage, not the one that set it)
-        return {'error': 'the vendor rejected settings', 'why': [m for ms in rejected.values() for m in ms]}, None
+        return {'error': 'the vendor rejected or moved a case', 'why': [*moved, *(m for ms in rejected.values() for m in ms)]}, None
     # a case with settings the vendor rejects is judged by whether Apicula
     # failed too, not by bitstreams: the vendor may have moved its pad
-    if vres is None or ares is None or rejected:
+    if vres is None or ares is None or rejected or moved:
         if not alone:  # split the design to find the case
             if ares is None and (vres or follow):
                 return {'error': 'the Apicula flow failed', 'why': apicula_errors(os.path.join(workdir, 'apicula/tools.log'))}, None
@@ -1627,6 +1639,8 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
             status, why = 'accepted' if ares else 'rejected', rejected[name]
         elif vres is None:  # a design the vendor rejects is invalid, whatever Apicula does with it
             status, why = 'invalid', vendor_failed(workdir)[0]['why']
+        elif moved:
+            status, why = 'invalid', moved
         else:  # unsupported is a failure to fix in Apicula, not a case to drop
             status, why = 'unsupported', apicula_errors(os.path.join(workdir, 'apicula/tools.log'))
         return {'cases': {name: {'case': case.to_json(), 'site': site, 'status': status, 'why': why}},
@@ -1650,7 +1664,7 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
         diffs = {k: v for k, v in diffs.items() if v}
 
     results = {}
-    by_bel = {}  # (row, col, bel) -> case name
+    by_bel = collections.defaultdict(list)  # (row, col, bel) -> case names
     by_tile = collections.defaultdict(list)
     by_bank = collections.defaultdict(list)  # I/O cases per bank
     accounted = set()  # tiles whose differences a kind's check covers
@@ -1658,7 +1672,7 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
         kind = KINDS[case.site]
         res = {'case': case.to_json(), 'site': site, 'status': 'ok'}
         problems = [msg for (n, code), msgs in vres.errs.items() if n == name
-                    for msg in msgs if code in INVALID_CODES or msg.startswith('ERROR')]
+                    for msg in msgs if msg.startswith('ERROR')]
         if site and kind.placement == 'bel' and placed.get(name) != kind.bel(case, site):
             problems.append(f'nextpnr placed it at {placed.get(name)}')
         if problems:
@@ -1678,8 +1692,8 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
         results[name] = res
         for tile in kind.tiles(db, case, site):
             by_tile[tile].append(name)
-        if site:
-            by_bel[(*site[:2], kind.owner(case, site))] = name
+            if site:
+                by_bel[(*tile, kind.owner(case, site))].append(name)
         if kind.placement == 'pin':
             # bank settings are shared by every I/O in the bank
             bank = io_bank(db, site[0], site[1], site[2][-1])
@@ -1701,7 +1715,7 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
     for (r, c), bits in sorted(diffs.items()):
         for bit, v in sorted(bits):
             bel = bit_owner(db, r, c, bit)
-            owners = [by_bel[(r, c, bel)]] if (r, c, bel) in by_bel else by_tile.get((r, c)) or bank_cases(r, c) or alone
+            owners = by_bel.get((r, c, bel)) or by_tile.get((r, c)) or bank_cases(r, c) or alone
             detail = f'{bit} vendor={v} apicula={1 - v} {bel or ""} {" | ".join(fuse_rows(db, r, c, bit))}'
             if not owners:
                 unattributed.setdefault(f'R{r + 1}C{c + 1}', []).append(detail)
