@@ -1147,7 +1147,6 @@ def tile2verilog(dbrow, dbcol, bels, pips, clock_pips, mod, cst, db):
                 alu.params["ALU_MODE"] = kind
                 alu.portmap['SUM'] = f"R{row}C{col}_F{idx}"
                 alu.portmap['CIN'] = f"R{row}C{col}_CIN{idx}"
-                alu.portmap['I2'] = f"R{row}C{col}_C{idx}"
                 if idx != 5:
                     alu.portmap['COUT'] = f"R{row}C{col}_CIN{idx+1}"
                 else:
@@ -1354,6 +1353,26 @@ def fix_pll_ports(pll):
                 port.append(pll.portmap[f'{portname}{n}'])
                 pll.portmap.pop(f'{portname}{n}')
 
+def check_alu_c(mod):
+    """Warn for each ALU whose C (LUT input 2) does not resolve to VCC. Yosys'
+    ALU has no C port and models every ALU_MODE with C=1: its MULT computes
+    (I0&I1)^I3, which the LUT gives only with C=1, so a vendor MULT (C tied to
+    GND) cannot be expressed. C's wire is declared even when no pip drives it,
+    so that it appears as an undriven net."""
+    drivers = dict(mod.assigns)
+    for name, alu in mod.primitives.items():
+        if alu.typ != 'ALU':
+            continue
+        cwire = re.sub(r'_ALU_(\d)$', r'_C\1', name)
+        mod.wires.add(cwire)
+        net, seen = cwire, set()
+        while net in drivers and net not in seen:
+            seen.add(net)
+            net = drivers[net]
+        if net != "1'b1":
+            print(f"WARNING: ALU_C: {name} (ALU_MODE {alu.params['ALU_MODE']}): "
+                  f"C ({cwire}) resolves to {net}, not VCC", file=sys.stderr)
+
 def fix_plls(db, mod):
     for pll_name, pll in [pr for pr in mod.primitives.items() if pr[1].typ in {'rPLL', 'PLLVR'}]:
         if 'INSEL' not in pll.params.keys():
@@ -1477,6 +1496,7 @@ def main():
         tile2verilog(row, col, bels, pips, clock_pips, mod, cst, db)
 
     fix_plls(db, mod)
+    check_alu_c(mod)
 
     with open(args.output, 'w') as f:
         mod.write(f)
