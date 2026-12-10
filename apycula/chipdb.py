@@ -859,6 +859,7 @@ _known_tables = {
             53: 'DLLDEL0',
             54: 'DLLDEL1',
             56: 'DLL0',
+            58: 'DQS',
             60: 'CFG',
             64: 'USB',
             66: 'EFLASH',
@@ -2130,6 +2131,12 @@ def fse_create_hclk_nodes(dev, device, fse, dat: Datfile):
                                 pips.setdefault(f'FCLK{dst}', {}).update({src: set()})
                                 if src.startswith('HCLK'):
                                     hclks[src].add((row, col, src))
+                    if 'DQS' in dev[row, col].bels:
+                        pips = dev.hclk_pips.setdefault((row, col), {})
+                        for src in srcs:
+                            pips.setdefault('FCLK', {}).update({src: set()})
+                            if src.startswith('HCLK'):
+                                hclks[src].add((row, col, src))
                     pll = None
                     if 'RPLLA' in dev[row, col].bels:
                         pll = 'RPLLA'
@@ -2152,6 +2159,12 @@ def fse_create_hclk_nodes(dev, device, fse, dat: Datfile):
                                 pips.setdefault(f'FCLK{dst}', {}).update({src: set()})
                                 if src.startswith('HCLK'):
                                     hclks[src].add((row, col, src))
+                    if 'DQS' in dev[row, col].bels:
+                        pips = dev.hclk_pips.setdefault((row, col), {})
+                        for src in srcs:
+                            pips.setdefault('FCLK', {}).update({src: set()})
+                            if src.startswith('HCLK'):
+                                hclks[src].add((row, col, src))
                     pll = None
                     if 'RPLLA' in dev[row, col].bels:
                         pll = 'RPLLA'
@@ -2445,6 +2458,101 @@ def fse_create_dlldly(dev, device):
                 wires['CLKOUT'] = f'DLLDLY_CLKOUT{idx}'
             dlldly_bels = extra.setdefault(f'dlldly_fusebels', set())
             dlldly_bels.update(fuse_bels)
+
+def fse_create_dll(dev, device, dat):
+    if device not in {'GW2A-18', 'GW2A-18C'} or 'DllIn' not in dat.portmap or 'DllOut' not in dat.portmap:
+        return
+    in_ports = ('CLKIN', 'STOP', 'RESET', 'UPDNCNTL')
+    out_ports = (*(f'STEP{i}' for i in range(8)), 'LOCK')
+    in_wires = {p: wnames.wirenames[dat.portmap['DllIn'][i]] for i, p in enumerate(in_ports) if i < len(dat.portmap['DllIn']) and dat.portmap['DllIn'][i] >= 0}
+    out_wires = {p: wnames.wirenames[dat.portmap['DllOut'][i]] for i, p in enumerate(out_ports) if i < len(dat.portmap['DllOut']) and dat.portmap['DllOut'][i] >= 0}
+    for row, col in ((0, 0), (0, dev.cols - 1), (dev.rows - 1, 0), (dev.rows - 1, dev.cols - 1)):
+        ttyp = dev.grid[row][col]
+        if 'DLL0' not in dev.shortval.get(ttyp, {}):
+            continue
+        bel = Bel()
+        bel.portmap = {**in_wires, **out_wires}
+        dev[row, col].bels['DLL'] = bel
+        dev.extra_func.setdefault((row, col), {})['dll'] = {
+            'in_wires': in_wires,
+            'out_wires': out_wires,
+        }
+
+def fse_create_dqs(dev, device, dat):
+    if 'Dqs' not in dat.compat_dict or device not in {'GW2A-18', 'GW2A-18C'}:
+        return
+    dqs_compat = dat.compat_dict['Dqs']
+    mid_r = dev.rows // 2
+    mid_c = dev.cols // 2
+    edge_tiles = {'L': [], 'B': [], 'R': [], 'T': []}
+    for row in range(dev.rows):
+        for col in range(dev.cols):
+            ttyp = dev.grid[row][col]
+            if 'DQS' not in dev.longfuses.get(ttyp, {}):
+                continue
+            if col == 0:
+                edge_tiles['L'].append((row, col))
+            elif row == dev.rows - 1:
+                edge_tiles['B'].append((row, col))
+            elif col == dev.cols - 1:
+                edge_tiles['R'].append((row, col))
+            elif row == 0:
+                edge_tiles['T'].append((row, col))
+
+    dqs_group_map = {}
+    for idx, (r, c) in enumerate(sorted(edge_tiles['L'])):
+        dqs_group_map[idx] = (r, c, (dev.rows - 1, 0), r < mid_r)
+    for idx, (r, c) in enumerate(sorted(edge_tiles['B'])):
+        dqs_group_map[4 + idx] = (r, c, (dev.rows - 1, dev.cols - 1), c < mid_c)
+    for idx, (r, c) in enumerate(sorted(edge_tiles['R'], reverse=True)):
+        dqs_group_map[8 + idx] = (r, c, (0, dev.cols - 1), r >= mid_r)
+    for idx, (r, c) in enumerate(sorted(edge_tiles['T'], reverse=True)):
+        dqs_group_map[12 + idx] = (r, c, (0, 0), c >= mid_c)
+
+    in_wires = {
+        'RESET': 'LSR0',
+        'RDIR': 'A0', 'RLOADN': 'A1', 'RMOVE': 'A2',
+        'READ0': 'A3', 'READ1': 'A4', 'READ2': 'A5', 'READ3': 'A7',
+        'WDIR': 'B0', 'WLOADN': 'B1', 'WMOVE': 'B2', 'HOLD': 'B3',
+        'RCLKSEL0': 'C0', 'RCLKSEL1': 'C1', 'RCLKSEL2': 'C2',
+        'WSTEP0': 'D3', 'WSTEP1': 'D4', 'WSTEP2': 'D5', 'WSTEP3': 'D7',
+        'WSTEP4': 'CLK2', 'WSTEP5': 'LSR2', 'WSTEP6': 'CE1', 'WSTEP7': 'CE2',
+        'PCLK': 'CLK0',
+        'FCLK': 'FCLK',
+    }
+    out_wires = {
+        'WPOINT0': 'F3', 'WPOINT1': 'Q3', 'WPOINT2': 'F5',
+        'RPOINT0': 'F2', 'RPOINT1': 'Q2', 'RPOINT2': 'F4',
+        'RBURST': 'F6',
+        'RVALID': 'Q5',
+    }
+
+    grp_ios = {grp: [] for grp in dqs_group_map}
+    for col, grp in enumerate(dqs_compat['TA']):
+        if grp in grp_ios and 0 < col < dev.cols - 1:
+            grp_ios[grp].append((0, col))
+    for col, grp in enumerate(dqs_compat['BA']):
+        if grp in grp_ios and 0 < col < dev.cols - 1:
+            grp_ios[grp].append((dev.rows - 1, col))
+    for row, grp in enumerate(dqs_compat['LA']):
+        if grp in grp_ios and 0 < row < dev.rows - 1:
+            grp_ios[grp].append((row, 0))
+    for row, grp in enumerate(dqs_compat['RA']):
+        if grp in grp_ios and 0 < row < dev.rows - 1:
+            grp_ios[grp].append((row, dev.cols - 1))
+
+    for grp, (row, col, dll_rc, is_far) in dqs_group_map.items():
+        bel = Bel()
+        bel.portmap = {**in_wires, **out_wires}
+        dev[row, col].bels['DQS'] = bel
+        dev.extra_func.setdefault((row, col), {})['dqs'] = {
+            'dqs_group': grp,
+            'dll_loc': dll_rc,
+            'is_far': is_far,
+            'io_locs': grp_ios[grp],
+            'in_wires': in_wires,
+            'out_wires': out_wires,
+        }
 
 _pll_loc = {
  'GW1N-1':
@@ -4742,6 +4850,8 @@ def from_fse(device, fse, dat: Datfile):
     create_default_pips(tiles)
 
     fse_create_diff_types(dev, device)
+    fse_create_dll(dev, device, dat)
+    fse_create_dqs(dev, device, dat)
     fse_create_hclk_nodes(dev, device, fse, dat)
     fse_create_slot_plls(dev, device, fse, dat)
     fse_create_adc(dev, device, fse, dat)
