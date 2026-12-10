@@ -19,9 +19,8 @@ the *reg_in_iob options), gowin_pack and gowin_unpack. Then:
 A differing point is classified (see classify()): `unpack-gap` when its value
 on the unpacked side depends on an undriven net of one of #585's classes
 (gaps()), `lost-iob-reg` when the gold side reads a register that nextpnr
-packed into a pad's I/O logic and the bitstream has no register for. An
-unpacked ALU with an I2 port is recorded as `alu-i2` (#288) and checked
-without it, and a buffer unpacked as an ELVDS pair as `iobuf-elvds` (#672),
+packed into a pad's I/O logic and the bitstream has no register for. A
+buffer unpacked as an ELVDS pair is recorded as `iobuf-elvds` (#672) and
 checked on its own pad's wires. Classified points are dropped and the miter
 rerun, so a known gap in one point cannot hide a miscompute in another. The
 design is in doc/agent/roundtrip.md.
@@ -63,6 +62,8 @@ ABSENT = {'CE': '1', 'SET': '0', 'RESET': '0', 'PRESET': '0', 'CLEAR': '0'}
 IOB_REGS = (('IREG_TYPE', 'D', 'O'), ('OREG_TYPE', 'Q', 'I'), ('TREG_TYPE', 'Q', 'OEN'))
 TILE_WIRE = re.compile(r'R(\d+)C(\d+)_(\w+)')
 PIP = re.compile(r'assign (\w+) = (\w+);')
+# gowin_unpack's warning that an ALU's C, an internal LUT input, is not VCC
+ALU_C = re.compile(r'WARNING: ALU_C: .* C \((\w+)\) resolves to ')
 # #585's wires gowin_unpack never connects, by name: long wires (unpack
 # decodes the tap LT<-A6, not the run LT->LB) and the clock network
 # (`define aliases, GT taps)
@@ -605,11 +606,12 @@ def cone(module, port):
     return ins, undriven, cells
 
 
-def gaps(device, workdir, module, tiles):
-    """The undriven bits of the unpacked `module`: bit -> (class or None, a
-    name of it), the classes those of GAP_KIND. Only the net's roots count,
-    its wires that no decoded pip drives: a net whose source pip is lost but
-    that feeds LT02 through a decoded pip is not a long-wire gap.
+def gaps(device, workdir, module, tiles, extra=()):
+    """The undriven bits of the unpacked `module` that cells, ports or
+    `extra` use: bit -> (class or None, a name of it), the classes those of
+    GAP_KIND. Only the net's roots count, its wires that no decoded pip
+    drives: a net whose source pip is lost but that feeds LT02 through a
+    decoded pip is not a long-wire gap.
     - #585's: long wires and the clock network go by name (NAMED_GAPS),
       empty tiles and alone-node fuses by the bitstream (undecoded()).
     - 'node alias': gowin_unpack writes the wires of a Himbaechel node as
@@ -619,7 +621,7 @@ def gaps(device, workdir, module, tiles):
     driven = drivers(module).keys() | {b for p in module['ports'].values() if p['direction'] == 'input'
                                        for b in p['bits']}
     used = {b for c in module['cells'].values() for bits in c['connections'].values() for b in bits}
-    used |= {b for p in module['ports'].values() for b in p['bits']}
+    used |= {b for p in module['ports'].values() for b in p['bits']} | set(extra)
     with open(os.path.join(workdir, 'unpacked.v')) as f:
         text = f.read()
     pip_dests = {m[1] for m in PIP.finditer(text)}
@@ -718,11 +720,11 @@ def check(device, workdir, mutate=None):
     cut = Cut(device, gold, gate, load('pnr.json'), tiles)
     luts = sorted(n for n, c in gate['cells'].items() if re.fullmatch(r'LUT[1-4]', c['type']))
     res = {'problems': [{'kind': k, 'text': t} for k, t in cut.problems], 'points': [], 'luts': len(luts)}
-    # #288: gowin_unpack gives ALU an I2 port, which Yosys' ALU does not have.
-    # Drop it, so that the rest of the design is still checked.
-    i2 = [n for n, c in gate['cells'].items() if c['type'] == 'ALU' and c['connections'].pop('I2', None)]
-    if i2:
-        res['problems'].append({'kind': 'alu-i2', 'text': f'{len(i2)} ALUs with an I2 port, as {i2[0]}'})
+    # gowin_unpack's C warnings; keep each C wire, which nothing reads, through elaboration
+    with open(os.path.join(workdir, 'flow.log')) as f:
+        cwarn = [(l.strip(), m[1]) for l in f for m in [ALU_C.search(l)] if m]
+    for _, wire in cwarn:
+        gate['netnames'][wire]['attributes']['keep'] = '1'
     if mutate is not None:
         # a control: invert LUT number `mutate`, and the check must fail
         params = gate['cells'][luts[mutate]]['parameters']
@@ -735,8 +737,13 @@ def check(device, workdir, mutate=None):
     except subprocess.CalledProcessError as e:
         m = re.search(r'ERROR: .*', e.output)
         return {**res, 'status': 'error', 'error': m[0] if m else e.output[-500:]}
+    # Excuse a C warning only when C's net is undriven through one of #585's classes.
+    cbits = {t: gate['netnames'][wire]['bits'][0] for t, wire in cwarn}
+    undriven = gaps(device, workdir, gate, tiles, cbits.values()) if cwarn else None
+    res['problems'] += [{'kind': 'unpack-gap' if GAP_KIND.get(undriven.get(b, (None,))[0]) == 'unpack-gap'
+                         else None, 'text': t} for t, b in cbits.items()]
     outputs = {'all': [p for p, d in gold['ports'].items() if d['direction'] == 'output']}
-    outputs['keep'], undriven = list(outputs['all']), None
+    outputs['keep'] = list(outputs['all'])
     # drop the explained points and prove again, until equal or unexplained
     for i in range(len(outputs['all']) + 1):
         diff = prove(workdir, outputs, i)
@@ -798,7 +805,7 @@ def control(device, workdir):
     tried = []
     try:
         os.makedirs(copy, exist_ok=True)
-        for name in ('synth.json', 'pnr.json', 'gate.json', 'top.fs', 'unpacked.v'):
+        for name in ('synth.json', 'pnr.json', 'gate.json', 'top.fs', 'unpacked.v', 'flow.log'):
             shutil.copy(os.path.join(workdir, name), copy)
         for i in range(CONTROL_TRIES):
             res = check(device, copy, mutate=i)
