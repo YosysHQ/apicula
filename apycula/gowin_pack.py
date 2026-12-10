@@ -436,8 +436,8 @@ class Netlist:
             if cell.typ == 'IOB':
                 bel = IoBelDesc(x, y, idx, cell)
             elif cell.typ in {'IOLOGIC', 'IOLOGICI', 'IOLOGICO', 'IOLOGIC_DUMMY', 'ODDR', 'ODDRC', 'OSER4',
-                   'OSER8', 'OSER10', 'OVIDEO', 'IDDR', 'IDDRC', 'IDES4', 'IDES8', 'IDES10', 'IVIDEO',
-                   'IOLOGICI_EMPTY', 'IOLOGICO_EMPTY'}:
+                   'OSER8', 'OSER8_MEM', 'OSER10', 'OVIDEO', 'IDDR', 'IDDRC', 'IDES4', 'IDES8',
+                   'IDES8_MEM', 'IDES10', 'IVIDEO', 'IOLOGICI_EMPTY', 'IOLOGICO_EMPTY'}:
                 if idx[-1] in 'IO':
                     idx = idx[:-1]
                 bel = IologicBelDesc(x, y, idx, cell, 'UNKNOWN', None, None)
@@ -974,8 +974,8 @@ class Device:
     # NETLIST::Iologic::initParameter sets GSREN="false" for them on every GW1N
     # and GW2A device, and the I/O logic fuse code writes GSR=DISGSR for that.
     # ODDR/IDDR get no GSREN, so GSR stays enabled.
-    _gsren_default_false = frozenset({'OSER4', 'OSER8', 'OSER10', 'OSER16', 'OVIDEO',
-                                      'IDES4', 'IDES8', 'IDES10', 'IDES16', 'IVIDEO'})
+    _gsren_default_false = frozenset({'OSER4', 'OSER8', 'OSER8_MEM', 'OSER10', 'OSER16', 'OVIDEO',
+                                      'IDES4', 'IDES8', 'IDES8_MEM', 'IDES10', 'IDES16', 'IVIDEO'})
 
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         self.cli_args = cli_args
@@ -2248,9 +2248,15 @@ class Device:
         attr_vals.append(AttrVal('LSRIMUX_0', '0'))
         attr_vals.append(AttrVal('CLKOMUX', 'ENABLE'))
 
-        # out fclk
+        # out fclk (fusegenMem::getWRCLKSrc @0x3087470, IDE 1.9.10.03: selects DQSW/DQSW270 from DQS)
         if cell_parms['OUTMODE'] != 'ODDRX1':
-            attr_vals.append(AttrVal('CLKODDRMUX_WRCLK', 'ECLK0'))
+            main_cell = self.iologic_main_cell(bel.cell)
+            if main_cell.typ == 'OSER8_MEM':
+                tclk_src = main_cell.parms.get('TCLK_SOURCE', 'DEFAULT')
+                wrclk = 'DQSW270' if tclk_src == 'DQSW270' else 'DQSW'
+                attr_vals.append(AttrVal('CLKODDRMUX_WRCLK', wrclk))
+            else:
+                attr_vals.append(AttrVal('CLKODDRMUX_WRCLK', 'ECLK0'))
         if bel.fclk in {'SPINE12', 'SPINE13'}:
             attr_vals.append(AttrVal('CLKODDRMUX_ECLK', 'ECLK1'))
         elif bel.fclk in {'SPINE10', 'SPINE11'}:
@@ -2282,6 +2288,9 @@ class Device:
                 attr_vals.append(AttrVal('ISI', 'ENABLE'))
             else:
                 attr_vals.append(AttrVal('INMODE', cell_parms['INMODE']))
+                # fusegenMem::checkIDES_MEMFIFO @0x30887ba (IDE 1.9.10.03) enables FIFO on DQS-clocked MIDDRX4
+                if cell_parms['INMODE'] == 'MIDDRX4':
+                    attr_vals.append(AttrVal('FIFO', 'ENABLE'))
         elif bel.cell.typ == 'IDDR':
             attr_vals.append(AttrVal('LSRIMUX_0', '0'))
             attr_vals.append(AttrVal('INMODE', cell_parms['INMODE']))
@@ -2356,6 +2365,9 @@ class Device:
     def get_OSER8_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_out_iologic_handler(bel)
 
+    def get_OSER8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self.common_out_iologic_handler(bel)
+
     def get_OSER10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_out_iologic_handler(bel)
 
@@ -2377,6 +2389,9 @@ class Device:
         return self.common_in_iologic_handler(bel)
 
     def get_IDES8_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self.common_in_iologic_handler(bel)
+
+    def get_IDES8_MEM_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         return self.common_in_iologic_handler(bel)
 
     def get_IDES10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
@@ -5177,6 +5192,24 @@ class GW2A(Device):
     """ GW2A series """
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         super().__init__(cli_args, pnr)
+        self._out_iologic_tiles: set[tuple[int, int]] = set()
+
+    def common_out_iologic_handler(self, bel: IologicBelDesc) -> list[CellFuseBits]:
+        self._out_iologic_tiles.add((bel.x, bel.y))
+        return super().common_out_iologic_handler(bel)
+
+    def get_ODDR_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self._out_iologic_tiles.add((bel.x, bel.y))
+        return super().get_ODDR_fuses(bel)
+
+    def set_iobuf_attrs(self, bel: IoBelDesc, av: set[int]):
+        super().set_iobuf_attrs(bel, av)
+        # fusegenMem::setSpecOEFuse @0x30834c2 (IDE 1.9.10.03) sets TRI_MUX=TMDDR when OEN is driven
+        # by an output IOLOGIC DDR/SER primitive in the same tile (also covers paired ELVDS IOBB).
+        if ((bel.x, bel.y) in self._out_iologic_tiles
+                and bel.get_iob_pin_net('OEN') == IO_BEL_NET_NET
+                and not bel.cell.connections.get('OEN')):
+            self.chipdb.get_iob_attr_val(AttrVal('TRI_MUX', 'TMDDR'), av)
 
     #==============================
     #========== PIPs
