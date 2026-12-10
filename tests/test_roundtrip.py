@@ -28,7 +28,6 @@ KNOWN = {
     'iobuf-elvds': '#672: gowin_unpack reads a plain buffer on either pad of a GW1N-9C top-row tile as an '
                    'ELVDS pair',
     'node-alias': '#685: gowin_unpack names `define aliases in cell ports without the backtick',
-    'lost-alu': '#685: gowin_unpack decodes no GW5A ALU (MODE_5A_0/1)',
     'unbonded-pad': '#685: gowin_unpack reads an OBUF on a pad the package does not bond (GW5A-25A IOB65B)',
 }
 
