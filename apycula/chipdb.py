@@ -616,15 +616,19 @@ def fse_luts(fse, ttyp, device):
         if fuse_idx == 28 and device not in {'GW5A-25A', 'GW5AST-138C'}:
             continue
         data = fse[ttyp]['shortval'][fuse_idx]
+        # GW5A's fourth CLS has no control wires of its own: no pip drives
+        # CLK3/CE3/LSR3, and the IDE routes a DFF6/7's clock, enable and
+        # set/reset to CLK2/CE2/LSR2
+        ctl = min(cls, 2)
         for i in range(2):
             # DFF
             bel = luts.setdefault(f"DFF{cls * 2 + i}", Bel())
             bel.portmap = {
                 # D inputs hardwired to LUT F
                 'Q'  : f"Q{cls * 2 + i}",
-                'CLK': f"CLK{cls}",
-                'LSR': f"LSR{cls}", # set/reset
-                'CE' : f"CE{cls}", # clock enable
+                'CLK': f"CLK{ctl}",
+                'LSR': f"LSR{ctl}", # set/reset
+                'CE' : f"CE{ctl}", # clock enable
             }
 
             # ALU
