@@ -1013,6 +1013,8 @@ class Device:
 
         # IO init
         self.io_banks = dict()
+        # (x, y, 'A'|'B') of the I/O logic whose Q1 drives its pad's OEN
+        self.oe_from_iologic = set()
         for bank_idx, x_y in self.chipdb.get_banks():
             x, y = x_y
             self.io_banks[bank_idx] = BankDesc(x, y)
@@ -1868,7 +1870,15 @@ class Device:
 
         for attr, val in force_attrs.items():
             self.chipdb.get_iob_attr_val(AttrVal(attr, val), av)
+        self.set_oe_source_attrs(bel, av)
         return av
+
+    def set_oe_source_attrs(self, bel: IoBelDesc, av: set[int]):
+        """ The tristate mux takes OE from the pad's own I/O logic when that
+        drives it: TRI_MUX=TMDDR, on both pads of a differential pair
+        (fusegenMem::setSpecOEFuse @0x30834c2, IDE 1.9.10.03). """
+        if (bel.x, bel.y, 'A' if bel.is_diff_io() else bel.idx_str) in self.oe_from_iologic:
+            self.chipdb.get_iob_attr_val(AttrVal('TRI_MUX', 'TMDDR'), av)
 
     def set_iobuf_attrs(self, bel: IoBelDesc, av: set[int]):
         """ Set attributes depending on the OEN pin source """
@@ -2349,7 +2359,15 @@ class Device:
         return self.get_iologic_fuses(iol_bel.x, iol_bel.y, iol_bel.idx_str, av)
 
 
+    def note_oe_from_iologic(self, bel: BelDesc):
+        """ nextpnr wires Q1 of an ODDR/ODDRC/OSER4/OSER8 to its pad's OEN
+        internally, and keeps the TX inputs connected only then
+        (pack_bi_output_iol). """
+        if any(bel.cell.connections.get(port) for port in ('TX', 'TX0', 'TX1', 'TX2', 'TX3')):
+            self.oe_from_iologic.add((bel.x, bel.y, bel.idx_str))
+
     def get_ODDR_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.note_oe_from_iologic(bel)
         iol_bel = self.make_IologicBelDesc(bel)
         attr_vals = self.common_iologic_handler(iol_bel)
         attr_vals += self.get_out_iologic_attrs(iol_bel)
@@ -2361,9 +2379,11 @@ class Device:
         return self.get_ODDR_fuses(bel)
 
     def get_OSER4_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.note_oe_from_iologic(bel)
         return self.common_out_iologic_handler(bel)
 
     def get_OSER8_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        self.note_oe_from_iologic(bel)
         return self.common_out_iologic_handler(bel)
 
     def get_OSER10_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
