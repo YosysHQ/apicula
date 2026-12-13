@@ -20,7 +20,7 @@ def _get_db():
     return _DB
 
 
-def pack_tile_fuses(cells, coord):
+def pack_tile_fuses(cells, coord, fclk_routing=''):
     """Pack a minimal GW2A-18C netlist with gowin_pack and return (proc, ones_at_coord)."""
     netlist = {
         'modules': {
@@ -29,7 +29,7 @@ def pack_tile_fuses(cells, coord):
                 'netnames': {
                     '$PACKER_GND': {'bits': [2], 'attributes': {'ROUTING': ''}},
                     '$PACKER_VCC': {'bits': [3], 'attributes': {'ROUTING': ''}},
-                    'fclk': {'bits': [4], 'attributes': {'ROUTING': ''}},
+                    'fclk': {'bits': [4], 'attributes': {'ROUTING': fclk_routing}},
                     'pclk': {'bits': [5], 'attributes': {'ROUTING': ''}},
                     'rst': {'bits': [6], 'attributes': {'ROUTING': ''}},
                 },
@@ -183,6 +183,31 @@ class GW2ADllDqsTests(unittest.TestCase):
         self.assertEqual(proc6.returncode, 0, proc6.stderr)
         self.assertEqual(ones6, {(27, 6), (27, 12), (27, 13), (27, 14), (27, 17), (27, 18), (27, 19)})
 
+    def test_dqs_fclk_hclksel_match_vendor(self):
+        # DQS FCLK routed from HCLK_OUT0/1 leaves HCLKSEL/HCLK90SEL unset;
+        # HCLK_OUT2/3 sets both HCLKSEL=IN1 and HCLK90SEL=IN1.
+        base_b = {(27, 6), (27, 12), (27, 13), (27, 14), (27, 17), (27, 18), (27, 19)}
+        base_t = {(0, 6), (0, 12), (0, 13), (0, 14), (0, 17), (0, 18), (0, 19)}
+        cases = [
+            ('DQS5_HCLK_OUT0', 'X10Y54/DQS', (54, 10), 'X10Y54/FCLK;X10Y54/FCLK/HCLK_OUT0;5', base_b | {(27, 8)}),
+            ('DQS5_HCLK_OUT2', 'X10Y54/DQS', (54, 10), 'X10Y54/FCLK;X10Y54/FCLK/HCLK_OUT2;5', base_b | {(27, 8), (27, 15), (27, 16)}),
+            ('DQS6_HCLK_OUT1', 'X45Y54/DQS', (54, 45), 'X45Y54/FCLK;X45Y54/FCLK/HCLK_OUT1;5', base_b),
+            ('DQS6_HCLK_OUT3', 'X45Y54/DQS', (54, 45), 'X45Y54/FCLK;X45Y54/FCLK/HCLK_OUT3;5', base_b | {(27, 15), (27, 16)}),
+            ('DQS15_HCLK_OUT2', 'X9Y0/DQS', (0, 9), 'X9Y0/FCLK;X9Y0/FCLK/HCLK_OUT2;5', base_t | {(0, 15), (0, 16)}),
+        ]
+        for label, bel, coord, routing, expected in cases:
+            with self.subTest(label=label):
+                proc, ones = pack_tile_fuses({
+                    'u_dqs': {
+                        'type': 'DQS',
+                        'attributes': {'NEXTPNR_BEL': bel},
+                        'parameters': {'DQS_MODE': 'X1'},
+                        'connections': {'FCLK': [4], 'PCLK': [5], 'RESET': [6]},
+                    }
+                }, coord=coord, fclk_routing=routing)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(ones, expected)
+
     def test_chipdb_contains_all_16_dqs_groups_and_hclk_fclk(self):
         db = _get_db()
         dqs_tiles = {
@@ -192,7 +217,9 @@ class GW2ADllDqsTests(unittest.TestCase):
         }
         self.assertEqual(set(dqs_tiles.keys()), set(range(16)))
         self.assertIn('HCLK_OUT0', dqs_tiles[5][2])
+        self.assertIn('HCLK_OUT2', dqs_tiles[5][2])
         self.assertIn('HCLK_OUT1', dqs_tiles[6][2])
+        self.assertIn('HCLK_OUT3', dqs_tiles[6][2])
         self.assertTrue(dqs_tiles[5][1])
         self.assertFalse(dqs_tiles[6][1])
 

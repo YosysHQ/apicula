@@ -5277,6 +5277,17 @@ class GW2A(Device):
         bits = self.get_hclk_pip_fuses(x, y, src, dest)
         if bits:
             fuses.append(CellFuseBits(x, y, bits))
+        # DQS FCLK muxes HCLK_OUT0/1 (IN0, default) vs HCLK_OUT2/3 (IN1) via
+        # DQS longfuses HCLKSEL=IN1 and HCLK90SEL=IN1.
+        if dest == 'FCLK' and src in {'HCLK_OUT2', 'HCLK_OUT3'}:
+            ttyp = self.chipdb.get_ttyp(x, y)
+            if 'DQS' in self.chipdb.db.longfuses.get(ttyp, {}):
+                av = set()
+                self.chipdb.get_dqs_attr_val(AttrVal('HCLKSEL', 'IN1'), av)
+                self.chipdb.get_dqs_attr_val(AttrVal('HCLK90SEL', 'IN1'), av)
+                dqs_bits = self.chipdb.get_dqs_fuses(x, y, av)
+                if dqs_bits:
+                    fuses.append(CellFuseBits(x, y, dqs_bits))
         fuses += self.get_inter_hclk_fuses(x, y, src, dest)
         return fuses
 
