@@ -34,6 +34,7 @@
 `include "hil/lut8.v"
 `include "hil/alu.v"
 `include "hil/rom16.v"
+`include "hil/ssram.v"
 `include "hil/big-shift.v"
 `include "hil/plla.v"
 `include "hil/dsp-mult12x12.v"
@@ -328,6 +329,10 @@ alu_test alu(.clk(clk), .rst(rst), .pass(alu_pass));
 `ifdef HIL_rom16
 wire [7:0] rom16_pass;
 rom16_test rom16(.clk(clk), .rst(rst), .pass(rom16_pass));
+`endif
+`ifdef HIL_ssram
+wire [4:0] ssram_pass;
+ssram_test ssram(.clk(clk), .rst(rst), .pass(ssram_pass));
 `endif
 `ifdef HIL_big_shift
 wire [0:0] big_shift_pass;
@@ -698,6 +703,9 @@ always @* begin
 `endif
 `ifdef HIL_io_ser4
 	`ROW(46, "io-ser4", 0, io_ser4_pass)
+`endif
+`ifdef HIL_ssram
+	`ROW(47, "ssram", 0, ssram_pass)
 `endif
 	default: ;
 	endcase
