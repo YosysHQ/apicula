@@ -181,6 +181,10 @@ PINNED = [
     ('GW1N-9C', 'PADD18', {'SOREG': "1'b1"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD9', {'SOREG': "1'b1"}, None, '#688', 'ok'),
     ('GW2A-18C', 'PADD18', {'SOREG': "1'b1"}, None, '#688', 'ok'),
+    # SSRAM on GW5A-25A is only accepted by the vendor with -enable_dsrm 1 (VLGPARSE::is5atSupportInst)
+    ('GW5A-25A', 'RAM16SDP4', {}, None, 'enable_dsrm', 'ok'),
+    ('GW5A-25A', 'RAM16SDP2', {}, None, 'enable_dsrm', 'ok'),
+    ('GW5A-25A', 'RAM16SDP1', {}, None, 'enable_dsrm', 'ok'),
 ]
 
 
