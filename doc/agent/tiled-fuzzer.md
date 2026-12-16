@@ -345,6 +345,11 @@ What each kind relies on, checked by running both flows (IDE 1.9.10.03):
   MUX2 cells `gowin_unpack` writes (each tile's OF3 feeds two `MUX2_LUT8`s).
 - **ROM16** becomes a LUT in nextpnr. **INV** becomes a LUT in nextpnr and is
   removed by the vendor.
+- **GW5A SSRAM** runs the vendor with `-enable_dsrm 1` (`pnr.opt`, on GW5A
+  batches containing SSRAM cases). IDE 1.9.10.03 rejects `RAM16S1`–`RAM16SDP4`
+  on GW5A-25A by default (`VLGPARSE::is5atSupportInst @0x1394b34`) unless
+  `-enable_dsrm 1` is passed (`globalMem::getEnableDsrm @0x1be5f54`; see
+  [gw5-devices.md](gw5-devices.md)).
 - **IOB registers** (`IOB_IREG`, `IOB_OREG`, `IOB_IOREG`) are pseudo-primitives:
   a flip-flop of any `DFFS` type the device has, fed by an `IBUF`, driving an
   `OBUF`, or one of each on an `IOBUF`. A design with them runs the vendor
