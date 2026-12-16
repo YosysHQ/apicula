@@ -680,17 +680,17 @@ def fse_luts(fse, ttyp, device):
             }
 
     # main fuses: MODE=SSRAM in the CLS3 table (shortval 28) enables shadow
-    # SRAM in the slice. GW5A-25A uses a different SLICE logic code.
-    ssram_code = 2
-    if device == 'GW5A-25A':
-        slice_codes = fse['header']['logicinfo'].get(12, [])
-        ssram_code = next((code for code, (attr, val, _) in enumerate(slice_codes)
-                           if (attr, val) == (attrids.cls_attrids['MODE'], attrids.cls_attrvals['SSRAM'])), None)
+    # SRAM in the slice. Look up the SLICE logic code from the vendor table
+    # (code 2 on GW1N/GW2A, code 1 on GW5A).
+    slice_codes = fse['header']['logicinfo'].get(12, [])
+    ssram_code = next((code for code, (attr, val, _) in enumerate(slice_codes)
+                       if (attr, val) == (attrids.cls_attrids['MODE'], attrids.cls_attrvals['SSRAM'])), None)
     ssram_fuses = [fuses for key0, key1, *fuses in fse[ttyp]['shortval'].get(28, [])
                    if ssram_code is not None and (key0, key1) == (ssram_code, 0)]
     if ssram_fuses:
-        # XXX on GW5A the negative keys of CLS0-2 are unrelated to SSRAM
-        if device not in {'GW5A-25A'}:
+        # On GW5A the negative keys of CLS0-2 are unrelated to SSRAM
+        # (e.g. !ALU_CIN_MUX=ALU_5A_CIN_COUT, !LSRONMUX=LSRMUX).
+        if not is_GW5_family(device):
             for i in range(6):
                 bel = luts.setdefault(f"DFF{i}", Bel())
                 mode = bel.modes.setdefault("RAM", set())
@@ -4729,6 +4729,11 @@ def from_fse(device, fse, dat: Datfile):
     fse_create_bottom_io(dev, device)
     fse_create_tile_types(dev, device, dat)
     if device in {'GW5A-25A'}:
+        # Keep tile_types['M'] for SSRAM. IDE 1.9.10.03 device_info.csv leaves
+        # GW5A-25A's SSRAM column empty so VLGPARSE::isSupportInst @0x1391f14
+        # rejects SSRAM by default, while VLGPARSE::is5atSupportInst @0x1394b34
+        # re-allows RAM16S1..RAM16SDP4 when -enable_dsrm 1 is set (the tile data
+        # matches GW5A-25B and SSRAM works on Tang Primer 25K version-A silicon).
         dev.tile_types['P'] = set()
         dev.tile_types['D5A'] = dev.tile_types['D']
         dev.tile_types['D'] = set()
