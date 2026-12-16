@@ -5614,6 +5614,71 @@ class GW5A(Device):
         return fuses
 
     #==============================
+    #========== SSRAM
+    #==============================
+    def mod_bels(self, bels: Iterator[BelDesc]) -> Iterator[BelDesc]:
+        bels = list(bels)
+        # nextpnr's pack_ssram always emits four child LUT4 cells (<ram>_LUT0..3,
+        # unused ones zero-initialized). On GW5A (!isDeviceBeforeGW5AT138),
+        # _get_ssram_fuses writes only the active data LUTs plus LUT4/LUT5, so
+        # skip those child LUT4s here.
+        ssram_luts = {(b.x, b.y, f'{b.cell.name}_LUT{i}')
+                      for b in bels if b.cell.typ in {'RAM16SDP1', 'RAM16SDP2', 'RAM16SDP4'}
+                      for i in range(4)}
+        for b in bels:
+            if b.cell.typ == 'LUT4' and (b.x, b.y, b.cell.name) in ssram_luts:
+                continue
+            yield b
+
+    # fusegenMem::checkLut4Used @0x303de52 (IDE 1.9.10.03): when
+    # !isDeviceBeforeGW5AT138(devtype) (all GW5A/GW5AT/GW5AST devices), an SSRAM
+    # cluster marks only the variant's data LUTs (0..data_luts-1) plus LUT4 and
+    # LUT5 as SSRAM; fusegenMem::getlut4Fuse @0x303ea0e / setSsramMemory
+    # @0x303ef30 then sets all 16 fuses of LUT4 and LUT5 (INIT=0) and leaves
+    # unused data LUTs untouched.
+    def _get_ssram_fuses(self, bel: BelDesc, data_luts: int) -> list[CellFuseBits]:
+        fuses = []
+        for i in range(data_luts):
+            init = str(bel.cell.parms.get(f'INIT_{i}', '0' * 16))
+            if len(init) > 16:
+                init = init[-16:]
+            else:
+                init = init * (16 // len(init))
+
+            bits = set()
+            lutmap = self.chipdb.get_lut_data(bel.x, bel.y, i)
+            for bitnum, lutbit in enumerate(init[::-1]):
+                if lutbit == '0':
+                    bits.update(lutmap[bitnum])
+
+            if bits:
+                fuses.append(CellFuseBits(bel.x, bel.y, bits))
+
+        for i in (4, 5):
+            bits = set()
+            lutmap = self.chipdb.get_lut_data(bel.x, bel.y, i)
+            for bitnum in range(16):
+                bits.update(lutmap[bitnum])
+            if bits:
+                fuses.append(CellFuseBits(bel.x, bel.y, bits))
+
+        for i in range(4):
+            self.used_slices.add_slice_attrs(bel.x, bel.y, i, False, False, [AttrVal('MODE', 'SSRAM')])
+        self.used_slices.add_slice_attrs(bel.x, bel.y, 2, False, False, [
+            AttrVal('LSRONMUX', 'LSRMUX'), AttrVal('LSR_MUX_LSR', 'INV'),
+            AttrVal('CLKMUX_1', 'UNKNOWN'), AttrVal('CLKMUX_CLK', 'SIG')])
+        return fuses
+
+    def get_RAM16SDP4_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self._get_ssram_fuses(bel, 4)
+
+    def get_RAM16SDP2_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self._get_ssram_fuses(bel, 2)
+
+    def get_RAM16SDP1_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return self._get_ssram_fuses(bel, 1)
+
+    #==============================
     #========== ALU
     #==============================
     def get_ALU_fuses(self, bel: BelDesc) -> list[CellFuseBits]:

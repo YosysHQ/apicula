@@ -135,6 +135,42 @@ writes the head I/O buffer's block B I/O logic into the fuse grid. Not checked:
 `getHeadGrid`'s offsets against `_gw5_fuse_cell_offset`, and the meaning of
 `globalMem::getVlgFlag`, which guards the head grid lookup.
 
+## SSRAM
+
+Read from code (IDE 1.9.10.03):
+
+- **Vendor `-enable_dsrm` gate.** `IDE/data/device/device_info.csv` leaves the
+  SSRAM column empty on all `GW5A-25A` parts (`180Kb` on `GW5A-25B`).
+  `VLGPARSE::isSupportInst @0x1391f14` checks `NETLIST::deviceInfo::getSsramNum()`
+  for `INS_TYPE` `0x5c`–`0x62` (`RAM16S1`–`RAM16SDP4`, `ROM16`), and then for
+  GW5A parts calls `VLGPARSE::is5atSupportInst @0x1394b34`. For `GW5A-25A`,
+  `GW5AR-25A`, `GW5AS-25A`, `GW5AT-75B` and `GW5A/AT/AS/AST-138B`,
+  `is5atSupportInst` rejects `RAM16S1`–`RAM16SDP4` (`0x5c`–`0x61`, not `ROM16`)
+  unless `-enable_dsrm 1` is passed (`GW_ARG::ArgParser::hasArguments(ARG_ENABLE_DSRM)`
+  and `globalMem::getEnableDsrm() @0x1be5f54`, whose only call site in
+  `libgowin.so` is `0x1395960` inside `is5atSupportInst`).
+- **Slice `MODE=SSRAM` code.** `fusegenMem::setClsSramMode @0x30b49dc` sets
+  `MODE=SSRAM` on `CLS0`–`3` unconditionally; `fusegenMem::setClsSramAttr @0x30b53e0`
+  sets `CLS2` CLK/WRE muxes and `REG0/1_REGSET=UNKNOWN` unconditionally. Checked
+  against `.fse` data: `SLICE` `logicinfo[12]` puts `MODE=SSRAM` at code `1` on
+  GW5A-25A, GW5AT-60B and GW5AST-138C (vs code `2` on GW1N/GW2A), giving `CLS3`
+  `shortval[28]` entry `(1, 0)` fuses `{(9,0), (9,32), (10,16), (11,116)}` (25A,
+  5 ttyps), `{(9,0), (9,32)}` (60B, 23 ttyps) and `{(9,0), (9,32), (10,16)}`
+  (138C, 9 ttyps).
+- **LUT usage (`LUT4`/`LUT5` and unused data LUTs).** `fusegenMem::checkLut4Used
+  @0x303de52` gates SSRAM LUT marking on `isDeviceBeforeGW5AT138 @0x300c97f`.
+  When `!isDeviceBeforeGW5AT138`, it marks only the variant's data LUTs plus
+  `LUT4` and `LUT5` as SSRAM (`0x10`): `RAM16S1`/`RAM16SDP1` → `{0, 4, 5}`,
+  `RAM16S2`/`RAM16SDP2` → `{0, 1, 4, 5}`, `RAM16S4`/`RAM16SDP4` → `{0..5}`
+  (older devices mark `{0..3}` for every variant). `fusegenMem::getlut4Fuse
+  @0x303ea0e` initializes all 8×16 LUT bits to `0`, calls
+  `fusegenMem::setSsramMemory @0x303ef30` (which only loads `INIT_i` for `i < 4`),
+  and emits a fuse for every `0` bit of every marked LUT. Hence `LUT4` and `LUT5`
+  always get all 16 fuses set (`INIT=0`), while unused data LUTs (`LUT2`/`LUT3` on
+  `RAM16SDP2`, `LUT1`–`3` on `RAM16SDP1`) stay unset. Checked against IDE 1.9.10.03
+  bitstreams on GW5A-25A with `-enable_dsrm 1` for `RAM16SDP1`, `RAM16SDP2` and
+  `RAM16SDP4` (60/60 fuzzer cases match bit-for-bit).
+
 ## Open
 
 - 60B and 138C can't be fuzzed yet. nextpnr fails to route the clock to any I/O
