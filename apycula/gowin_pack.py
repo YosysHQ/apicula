@@ -1851,7 +1851,9 @@ class Device:
                     elif bank_desc.has_lvds_outputs:
                         bank_desc.force_bank_vccio(bank_desc.lvds_BANK_VCCIO)
                     else:
-                        bank_desc.set_bank_vccio_by_io_type(self.get_default_io_type())
+                        # Input-only banks keep the IDE's default (1.2 V, get_input_bank_vccio),
+                        # not the voltage of the default IO_TYPE.
+                        bank_desc.force_bank_vccio(self.get_input_bank_vccio())
                 # The IDE refuses such a bank too (CT1136) and moves the pins elsewhere.
                 if not bank_desc.has_lvds_outputs:
                     continue
