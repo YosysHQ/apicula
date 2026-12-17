@@ -48,7 +48,7 @@ HIL_BATCHES_tangnano20k := gw2a-a gw2a-b gw2a-c gw2a-clk-a gw2a-clk-b gw2a-clk-c
 HIL_BROKEN_tangnano20k := bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs \
 	iob-ireg
 
-HIL_BATCH_gw5a-a := latch lut8 alu rom16 big-shift osc io-readback io-ddr io-ser4
+HIL_BATCH_gw5a-a := latch lut8 alu rom16 ssram big-shift osc io-readback io-ddr io-ser4
 # gw5a-a without the I/O tests: only the Primer 25K's CST places their pads.
 HIL_BATCH_gw5at-a := latch lut8 alu rom16 big-shift osc
 # The clock tests each alone: with too many PLL clocks on global wires (plla

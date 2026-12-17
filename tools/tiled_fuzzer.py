@@ -463,19 +463,21 @@ def netlist(batch, spec, pins, harness_io_type=None):
 
 # ---------------------------------------------------------------- flows
 
-def vendor_pnr(mod, cst, vendor_device, part, iob_regs=()):
+def vendor_pnr(mod, cst, vendor_device, part, iob_regs=(), enable_dsrm=False):
     pnr = codegen.Pnr()
     pnr.device, pnr.partnumber, pnr.netlist, pnr.cst = vendor_device, part, mod, cst
     for mode in iob_regs:
         pnr.opt.options[f'{mode}_in_iob'] = '1'
+    if enable_dsrm:
+        pnr.opt.options['enable_dsrm'] = '1'
     return pnr
 
 
-def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=(), cache=None):
+def run_vendor(workdir, mod, cst, vendor_device, part, iob_regs=(), cache=None, enable_dsrm=False):
     """Vendor place and route in `workdir`. With a `cache` directory, a run
     whose inputs were seen before is copied from there instead: the vendor is
     deterministic, so the workdir looks as if gw_sh had run."""
-    pnr = vendor_pnr(mod, cst, vendor_device, part, iob_regs)
+    pnr = vendor_pnr(mod, cst, vendor_device, part, iob_regs, enable_dsrm=enable_dsrm)
     # empty, so that the workdir (and a cache entry) holds this run's files only
     shutil.rmtree(workdir, ignore_errors=True)
     os.makedirs(workdir)
@@ -1592,8 +1594,12 @@ def run_batch(device, db, spec, pins, batch, workdir, baseline, harness_io_type=
     # IOB_* cases: ask both tools to pack registers into I/O logic. Only those
     # cases put a flip-flop next to a buffer, so no other case is affected.
     iob_regs = sorted({case.prim[4:].lower() for case, _ in batch if case.site == 'iobreg'})
+    # On GW5A-25A (and GW5A-138B/75B), IDE 1.9.10.03 rejects SSRAM by default
+    # (device_info.csv leaves SSRAM empty; VLGPARSE::isSupportInst @0x1391f14)
+    # unless -enable_dsrm 1 is set (VLGPARSE::is5atSupportInst @0x1394b34).
+    enable_dsrm = ps.family(device) == 'gw5a' and any(case.site == 'ssram' for case, _ in batch)
     vendor = functools.partial(run_vendor, os.path.join(workdir, 'vendor'), mod, cst, vendor_device, part, iob_regs,
-                               vendor_cache)
+                               vendor_cache, enable_dsrm=enable_dsrm)
 
     def apicula():
         try:

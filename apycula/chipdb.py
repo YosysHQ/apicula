@@ -9,6 +9,7 @@ from collections import namedtuple
 from apycula.dat_parser import Datfile
 import apycula.fse_parser as fuse
 from apycula import wirenames as wnames
+from apycula import attrids
 from apycula import pindef
 from apycula import bitmatrix
 
@@ -678,28 +679,35 @@ def fse_luts(fse, ttyp, device):
                 'I3': f"D{alu_idx}",
             }
 
-    # main fuse: enable shadow SRAM in the slice
-    # shortval(28) [2, 0, fuses]
-    #XXX no SRAM for GW5A-25A for now
-    if device not in {'GW5A-25A'} and 28 in fse[ttyp]['shortval']:
-        for i in range(6):
-            bel = luts.setdefault(f"DFF{i}", Bel())
-            mode = bel.modes.setdefault("RAM", set())
-            for key0, key1, *fuses in fse[ttyp]['shortval'][25+i//2]:
-                if key0 < 0:
-                    for f in fuses:
-                        if f == -1: break
-                        coord = fuse.fuse_lookup(fse, ttyp, f, device)
-                        mode.add(coord)
+    # main fuses: MODE=SSRAM in the CLS3 table (shortval 28) enables shadow
+    # SRAM in the slice. Look up the SLICE logic code from the vendor table
+    # (code 2 on GW1N/GW2A, code 1 on GW5A).
+    slice_codes = fse['header']['logicinfo'].get(12, [])
+    ssram_code = next((code for code, (attr, val, _) in enumerate(slice_codes)
+                       if (attr, val) == (attrids.cls_attrids['MODE'], attrids.cls_attrvals['SSRAM'])), None)
+    ssram_fuses = [fuses for key0, key1, *fuses in fse[ttyp]['shortval'].get(28, [])
+                   if ssram_code is not None and (key0, key1) == (ssram_code, 0)]
+    if ssram_fuses:
+        # On GW5A the negative keys of CLS0-2 are unrelated to SSRAM
+        # (e.g. !ALU_CIN_MUX=ALU_5A_CIN_COUT, !LSRONMUX=LSRMUX).
+        if not is_GW5_family(device):
+            for i in range(6):
+                bel = luts.setdefault(f"DFF{i}", Bel())
+                mode = bel.modes.setdefault("RAM", set())
+                for key0, key1, *fuses in fse[ttyp]['shortval'][25+i//2]:
+                    if key0 < 0:
+                        for f in fuses:
+                            if f == -1: break
+                            coord = fuse.fuse_lookup(fse, ttyp, f, device)
+                            mode.add(coord)
 
         bel = luts.setdefault(f"RAM16", Bel())
         mode = bel.modes.setdefault("0", set())
-        for key0, key1, *fuses in fse[ttyp]['shortval'][28]:
-            if key0 == 2 and key1 == 0:
-                for f in fuses:
-                    if f == -1: break
-                    coord = fuse.fuse_lookup(fse, ttyp, f, device)
-                    mode.add(coord)
+        for entry in ssram_fuses:
+            for f in entry:
+                if f == -1: break
+                coord = fuse.fuse_lookup(fse, ttyp, f, device)
+                mode.add(coord)
         bel.portmap = {
             'DI': ("A5", "B5", "C5", "D5"),
             'CLK': "CLK2",
@@ -4720,11 +4728,13 @@ def from_fse(device, fse, dat: Datfile):
     fse_create_pll_clock_aliases(dev, device)
     fse_create_bottom_io(dev, device)
     fse_create_tile_types(dev, device, dat)
-    # No SSRAM in GW5A-25A
     if device in {'GW5A-25A'}:
-        dev.tile_types.setdefault('C', set()).update(dev.tile_types['M'])
+        # Keep tile_types['M'] for SSRAM. IDE 1.9.10.03 device_info.csv leaves
+        # GW5A-25A's SSRAM column empty so VLGPARSE::isSupportInst @0x1391f14
+        # rejects SSRAM by default, while VLGPARSE::is5atSupportInst @0x1394b34
+        # re-allows RAM16S1..RAM16SDP4 when -enable_dsrm 1 is set (the tile data
+        # matches GW5A-25B and SSRAM works on Tang Primer 25K version-A silicon).
         dev.tile_types['P'] = set()
-        dev.tile_types['M'] = set()
         dev.tile_types['D5A'] = dev.tile_types['D']
         dev.tile_types['D'] = set()
     if device in {'GW5AT-60B'}:
