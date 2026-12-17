@@ -42,12 +42,14 @@ The SDRAM DQ0 that #668 used was rejected: its safety rests on CS_n. Header pins
 were avoided because #651 will wire them.
 
 **Measured** (final version, one load each): 9K, 20K and 25K `0x4` with
-`IOBFF` (one IOLOGICI packed), `0x7` without (register in the fabric). The
-25K's symptom is #668's; its cause in the GW5A packer was not traced.
+`IOBFF` (one IOLOGICI packed), `0x7` without (register in the fabric). After
+the #668 fix (`Device.iob_reg_attrs`), 9K and 20K read `0x7` with `IOBFF`; the
+25K still reads `0x4` with the IOLOGIC rows matching the vendor's (#687, cause
+not traced).
 
-**Batch.** `HIL_BROKEN_tangnano9k`, `HIL_BROKEN_tangnano20k` and
-`HIL_BROKEN_primer25k`, comment `#668`. Once #668 is fixed, it moves into
-`gw1n9-a`, `gw2a-a` and `gw5a-a`; it is a few cells.
+**Batch.** In `gw1n9-a` and `gw2a-a`. On the 25K it stays in
+`HIL_BROKEN_primer25k`, comment `#687`; once that is fixed, it moves into
+`gw5a-a`. It is a few cells.
 
 ## Same-pin I/O: read-back, pulls, DDR and SER4
 

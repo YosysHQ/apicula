@@ -9,7 +9,7 @@ ioregs-%.json: NEXTPNR_FLAGS += --vopt ireg_in_iob --vopt oreg_in_iob
 # Hardware-in-the-loop batches, see the HIL section below. The DSP tests do
 # not fit in one batch, and nextpnr places far fewer of them together than the
 # DSP macros would hold (GW1N-9 has 5, GW2A-18 12). These were found by trying.
-HIL_BATCH_gw1n9-a := latch dsp-multalu36x18 dsp-multalu18x18
+HIL_BATCH_gw1n9-a := latch dsp-multalu36x18 dsp-multalu18x18 iob-ireg
 HIL_BATCH_gw1n9-b := dsp-mult36x36 dsp-multaddalu18x18
 HIL_BATCH_gw1n9-c := dsp-alu54d dsp-mult18x18
 HIL_BATCH_gw1n9-d := dsp-padd18 dsp-mult9x9
@@ -27,10 +27,9 @@ HIL_BATCHES_tangnano9k := gw1n9-a gw1n9-b gw1n9-c gw1n9-d gw1n9-e \
 	gw1n9-clk-a gw1n9-clk-b gw1n9-bsram-a gw1n9-bsram-b carry-crt
 # Known broken, in no batch; make hil-tangnano9k-broken runs them.
 # dhcen: #648. bsram-sp, bsram-dp16, bsram-sdp: byte enables, #652.
-# iob-ireg: the input register in the pad's I/O logic reads 0, #668.
-HIL_BROKEN_tangnano9k := dhcen bsram-sp bsram-dp16 bsram-sdp iob-ireg
+HIL_BROKEN_tangnano9k := dhcen bsram-sp bsram-dp16 bsram-sdp
 
-HIL_BATCH_gw2a-a := latch dsp-mult36x36 dsp-multalu36x18 dsp-multalu18x18 dsp-multaddalu18x18
+HIL_BATCH_gw2a-a := latch dsp-mult36x36 dsp-multalu36x18 dsp-multalu18x18 dsp-multaddalu18x18 iob-ireg
 HIL_BATCH_gw2a-b := dsp-alu54d dsp-mult9x9 dsp-padd9 dsp-padd18
 # Alone, so its SOA chain starts inside a DSP macro: on GW2A the cascade from
 # the first multiplier breaks when nextpnr puts it across a macro boundary.
@@ -39,14 +38,13 @@ HIL_BATCH_gw2a-c := dsp-mult18x18 io-readback io-startup io-ddr io-ser4
 HIL_BATCH_gw2a-clk-a := osc dqce dcs rpll
 HIL_BATCH_gw2a-clk-b := clkdiv
 HIL_BATCH_gw2a-clk-c := dhcen
-HIL_BATCH_gw2a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp bsram-sdp2 bsram-dp bsram-dp16
+HIL_BATCH_gw2a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp2 bsram-dp bsram-dp16
 HIL_BATCHES_tangnano20k := gw2a-a gw2a-b gw2a-c gw2a-clk-a gw2a-clk-b gw2a-clk-c gw2a-bsram \
 	carry-crt
 # Known broken, in no batch; make hil-tangnano20k-broken runs them.
+# bsram-sdp: SDPX9B byte enables fail at some BSRAM sites, #647.
 # *-bugs: the BSRAM failures of #649; bsram-dp-bugs crashes nextpnr, #650.
-# iob-ireg: the input register in the pad's I/O logic reads 0, #668.
-HIL_BROKEN_tangnano20k := bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs \
-	iob-ireg
+HIL_BROKEN_tangnano20k := bsram-sdp bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs
 
 HIL_BATCH_gw5a-a := latch lut8 alu rom16 ssram big-shift osc io-readback io-ddr io-ser4
 # gw5a-a without the I/O tests: only the Primer 25K's CST places their pads.
@@ -64,6 +62,7 @@ HIL_BATCH_gw5a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp bsram-
 HIL_BATCH_gw5a-dsp := dsp-mult12x12 dsp-multaddalu12x12 dsp-multalu27x18 dsp-mult27x36 dsp-casisel
 HIL_BATCHES_primer25k := gw5a-a gw5a-clk-a gw5a-clk-b gw5a-clk-c gw5a-bsram gw5a-dsp carry-crt
 # Known broken, in no batch; make hil-primer25k-broken runs them.
+# io-ser4: OSER4 -> IDES4 on one pad returns no data, #680.
 # iob-ireg: the input register in the pad's I/O logic reads 0, as in #668.
 # io-startup: pads read wrong for ~10k clocks after start-up, #681.
 HIL_BROKEN_primer25k := iob-ireg io-startup
@@ -416,11 +415,10 @@ hil-%-broken:
 %-tangnano20k.json: %-tangnano20k-synth.json tangnano20k.cst
 	$(NEXTPNR) ${NEXTPNR_FLAGS} --json $< --write $@ --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=tangnano20k.cst
 
-# The rig's Tang Nano 20K writes bit 8 of a byte lane whose byte enable is off
-# at BSRAM site X28Y9 when the unused AD[3:2] are low (YosysHQ/apicula#647).
-# nextpnr ties them high since YosysHQ/nextpnr#1962; the BSRAM batch pins
-# bsram-dp16's byte-enable configuration there to keep it that way (hil.v).
-hil-gw2a-bsram-tangnano20k-synth.json: HIL_DEFINES = -D HIL_PIN_X28Y9
+# The rig's Tang Nano 20K writes a byte lane whose byte enable is off at BSRAM
+# site X28Y9 (YosysHQ/apicula#647): the BSRAM batch puts an idle BSRAM there
+# (hil.v) until a second board tells a weak site from a weak die.
+hil-gw2a-bsram-tangnano20k-synth.json: HIL_DEFINES = -D HIL_BLOCK_X28Y9
 
 %-tangnano20k-synth.json: %.v
 	$(YOSYS) $(HIL_DEFINES) -D LEDS_NR=6 -D OSC_TYPE_OSC -D INV_BTN=1 -D CPU_FREQ=27 -D BAUD_RATE=115200 -D NUM_HCLK=5 -D RISCV_MEM_88K -p "read_verilog $^; synth_gowin -json $@ -family gw2a ${YOSYS_FLAGS}"
