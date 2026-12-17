@@ -46,7 +46,7 @@ HIL_BATCHES_tangnano20k := gw2a-a gw2a-b gw2a-c gw2a-clk-a gw2a-clk-b gw2a-clk-c
 # *-bugs: the BSRAM failures of #649; bsram-dp-bugs crashes nextpnr, #650.
 HIL_BROKEN_tangnano20k := bsram-sdp bsram-rom-bugs bsram-sp-bugs bsram-sdp-bugs bsram-dp-bugs
 
-HIL_BATCH_gw5a-a := latch lut8 alu rom16 big-shift osc io-readback io-ddr
+HIL_BATCH_gw5a-a := latch lut8 alu rom16 big-shift osc io-readback io-ddr io-ser4
 # gw5a-a without the I/O tests: only the Primer 25K's CST places their pads.
 HIL_BATCH_gw5at-a := latch lut8 alu rom16 big-shift osc
 # The clock tests each alone: with too many PLL clocks on global wires (plla
@@ -62,10 +62,10 @@ HIL_BATCH_gw5a-bsram := bsram-rom bsram-rom2 bsram-sp bsram-sp2 bsram-sdp bsram-
 HIL_BATCH_gw5a-dsp := dsp-mult12x12 dsp-multaddalu12x12 dsp-multalu27x18 dsp-mult27x36 dsp-casisel
 HIL_BATCHES_primer25k := gw5a-a gw5a-clk-a gw5a-clk-b gw5a-clk-c gw5a-bsram gw5a-dsp carry-crt
 # Known broken, in no batch; make hil-primer25k-broken runs them.
-# iob-ireg: the input register in the pad's I/O logic reads 0, #687.
 # io-ser4: OSER4 -> IDES4 on one pad returns no data, #680.
+# iob-ireg: the input register in the pad's I/O logic reads 0, as in #668.
 # io-startup: pads read wrong for ~10k clocks after start-up, #681.
-HIL_BROKEN_primer25k := iob-ireg io-ser4 io-startup
+HIL_BROKEN_primer25k := iob-ireg io-startup
 # The other GW5A boards are not on a bench: build-only, from gw5a/Makefile.
 # GW5AT-60B: nextpnr asserts on dcs ("No clock inputs"), cannot place
 # dsp-mult27x36, and fails to route the BSRAM inputs of six bsram tests
