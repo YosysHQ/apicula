@@ -3936,6 +3936,8 @@ class Device:
             if sync_mult_reset:
                 attr_vals.append(AttrVal(f'RSTGENMUX_BSIGN{mode_01}1', 'SYNC'))
 
+        pipe_reg = int(cell_parms.get('PIPE_REG', '0'), 2)
+
         if not mode_01:
             val = int(cell_parms.get('DSIGN_REG', '0'), 2)
             if val == 0:
@@ -3949,19 +3951,18 @@ class Device:
                 if sync_mult_reset:
                     attr_vals.append(AttrVal('RSTGENMUX_BSIGN11', 'SYNC'))
 
-            val = int(cell_parms.get('PIPE_REG', '0'), 2)
-            if val == 0:
+            if pipe_reg == 0:
                 attr_vals.append(AttrVal('CPRNS_4', "ENABLE"))
                 attr_vals.append(AttrVal('CPRBY_4', "ENABLE"))
             else:
-                attr_vals.append(AttrVal('CLK_BSIGN12', clk_val))
-                attr_vals.append(AttrVal('RST_BSIGN12', reset_val))
+                attr_vals.append(AttrVal('CEMUX_BSIGN12', ce_val))
+                attr_vals.append(AttrVal('CLKMUX_BSIGN12', clk_val))
+                attr_vals.append(AttrVal('RSTMUX_BSIGN12', reset_val))
 
                 if sync_mult_reset:
-                    attr_vals.append(AttrVal(f'RSTGENMUX_BSIGN12', 'SYNC'))
+                    attr_vals.append(AttrVal('RSTGENMUX_BSIGN12', 'SYNC'))
 
-        val = int(cell_parms.get('PIPE_REG', '0'), 2)
-        if val == 0:
+        if pipe_reg == 0:
             attr_vals.append(AttrVal(f'CPRNS_{3 * mode_01}', "ENABLE"))
             attr_vals.append(AttrVal(f'CPRBY_{3 * mode_01}', "ENABLE"))
             attr_vals.append(AttrVal(f'CPRNS_{1 + 3 * mode_01}', "ENABLE"))
@@ -3971,19 +3972,19 @@ class Device:
                 attr_vals.append(AttrVal(f'PPREG{mode_01}_BYP{h}_{2 * mode_01 + i}', "ENABLE"))
         else:
             for i in "AB":
-                attr_vals.append(AttrVal(f'CEMUX_{i}SIGN{1 - mode_01}2', ce_val))
-                attr_vals.append(AttrVal(f'CLKMUX_{i}SIGN{1 - mode_01}2', clk_val))
-                attr_vals.append(AttrVal(f'RSTMUX_{i}SIGN{1 - mode_01}2', reset_val))
+                attr_vals.append(AttrVal(f'CEMUX_{i}SIGN{mode_01}2', ce_val))
+                attr_vals.append(AttrVal(f'CLKMUX_{i}SIGN{mode_01}2', clk_val))
+                attr_vals.append(AttrVal(f'RSTMUX_{i}SIGN{mode_01}2', reset_val))
             for i in "LH":
-                attr_vals.append(AttrVal(f'CE{i}MUX_REGP{1 - mode_01}', ce_val))
-                attr_vals.append(AttrVal(f'CLK{i}MUX_REGP{1 - mode_01}', clk_val))
-                attr_vals.append(AttrVal(f'RST{i}MUX_REGP{1 - mode_01}', reset_val))
+                attr_vals.append(AttrVal(f'CE{i}MUX_REGP{mode_01}', ce_val))
+                attr_vals.append(AttrVal(f'CLK{i}MUX_REGP{mode_01}', clk_val))
+                attr_vals.append(AttrVal(f'RST{i}MUX_REGP{mode_01}', reset_val))
 
             if sync_mult_reset:
-                attr_vals.append(AttrVal(f'RSTGENMUX_ASIGN{1 - mode_01}2', 'SYNC'))
-                attr_vals.append(AttrVal(f'RSTGENMUX_BSIGN{1 - mode_01}2', 'SYNC'))
-                attr_vals.append(AttrVal(f'RSTGENLMUX_REGP{1 - mode_01}', 'SYNC'))
-                attr_vals.append(AttrVal(f'RSTGENHMUX_REGP{1 - mode_01}', 'SYNC'))
+                attr_vals.append(AttrVal(f'RSTGENMUX_ASIGN{mode_01}2', 'SYNC'))
+                attr_vals.append(AttrVal(f'RSTGENMUX_BSIGN{mode_01}2', 'SYNC'))
+                attr_vals.append(AttrVal(f'RSTGENLMUX_REGP{mode_01}', 'SYNC'))
+                attr_vals.append(AttrVal(f'RSTGENHMUX_REGP{mode_01}', 'SYNC'))
 
         val = int(cell_parms.get('OUT_REG', '0'), 2)
         if val == 0:
