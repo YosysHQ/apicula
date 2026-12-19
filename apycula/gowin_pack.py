@@ -990,6 +990,21 @@ class BankDesc:
         return f'|BankDesc| x:{self.x}, y:{self.y}, attrs:{self.attrs}, has_outputs:{self.has_outputs}, has_lvds_outputs:{self.has_lvds_outputs}, has_true_lvds_outputs:{self.has_true_lvds_outputs}, lvds_BANK_VCCIO:{self.lvds_BANK_VCCIO}, set_attr_bels:{self.set_attr_bels}, bels:{self.bels}'
 
 ################################################################
+# ELVDS standards, by their IO_TYPE after Device.io_type_alias: the one DRIVE output.csv allows
+# (IDE/data/iotable/<device>/, the same on every GW1N and GW2A) and the DRIVE_LEVEL
+# NETLIST::Iobuf::setPioDriveLevel @0x1c3926e (IDE 1.9.10.03) maps it to by the standard's voltage.
+# bidir.csv lists only some of them; the others get no DRIVE as an IOBUF (vendor bitstreams).
+ELVDS_DRIVES = {'LVDS25E': ('8', '12'), 'RSDS_E': ('8', '12'), 'BLVDS_E': ('16', '24'),
+                'MLVDS_E': ('16', '24'), 'LVPECL33E': ('16', '16')}
+ELVDS_BIDIR = {'LVDS25E', 'RSDS_E', 'LVPECL33E'}
+
+def elvds_drive(io_type: str, bidir: bool) -> tuple[str, str] | None:
+    """ (DRIVE, DRIVE_LEVEL) the IDE gives an ELVDS output, None if it gives none """
+    if io_type not in ELVDS_DRIVES or (bidir and io_type not in ELVDS_BIDIR):
+        return None
+    return ELVDS_DRIVES[io_type]
+
+################################################################
 class Device:
     """ Base chip. The fuses for a specific chip are set in a class that inherits from this one. """
     # I/O logic primitives whose GSREN defaults to false: the IDE's
@@ -1769,6 +1784,10 @@ class Device:
         """ Default IO_TYPE """
         return "LVDS25E"
 
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        return {}
+
     def get_default_tlvds_io_type(self) -> str:
         """ Default IO_TYPE """
         return "LVDS25"
@@ -2091,9 +2110,11 @@ class Device:
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio})
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type())
+        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs,
+                                  force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio, **drive_attrs})
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -2104,9 +2125,10 @@ class Device:
     def process_ELVDS_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_tbuf_attrs)
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type())
+        av = self.set_io_attrvals(bel, self.default_elvds_tbuf_attrs, force_attrs = drive_attrs)
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -2118,9 +2140,10 @@ class Device:
     def process_ELVDS_IOBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_iobuf_attrs)
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type(), bidir = True)
+        av = self.set_io_attrvals(bel, self.default_elvds_iobuf_attrs, force_attrs = drive_attrs)
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -4736,6 +4759,15 @@ class GW1N(Device):
                  ('PERSISTENT', 'OFF'), ('ODMUX', 'TRIMUX'), ('PADDI', 'PADDI'), ('OPENDRAIN', 'OFF'),
                  ('DRIVE_LEVEL', '8')]
 
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # fusegenMem::checkIobAttrSetting @0x307f790 (IDE 1.9.10.03) clears DRIVE before the fuses
+        # are looked up, so only DRIVE_LEVEL is fused
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': 'UNKNOWN', 'DRIVE_LEVEL': drive[1]}
+
     #==============================
     #========== PIPs
     #==============================
@@ -5030,6 +5062,14 @@ class GW1N_4(GW1N):
     #==============================
     #========== Misc
     #==============================
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # NETLIST::Design::swapPortAttrDriveAndDriveLevel @0x1c5b522 (IDE 1.9.10.03) keeps DRIVE on GW1N-4
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': drive[0]}
+
     def get_BUFG_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         """ Logic -> clock gate """
         return []
@@ -5070,6 +5110,15 @@ class GW1NS_4(GW1N):
     #==============================
     #========== Misc
     #==============================
+
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # NETLIST::Design::swapPortAttrDriveAndDriveLevel @0x1c5b522 (IDE 1.9.10.03) swaps DRIVE and
+        # DRIVE_LEVEL on GW1NS-4C, so DRIVE carries the level
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': drive[1]}
 
     def get_GW_JTAG_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         av = set()
@@ -5330,6 +5379,15 @@ class GW2A(Device):
     _span_wire = re.compile(r"[NSEW][128]\d0$")
     _x_wire = re.compile(r"X0\d$")
     _lut_input = re.compile(r"[ABCD][0-5]$")
+
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # fusegenMem::checkIobAttrSetting @0x307f790 (IDE 1.9.10.03) clears DRIVE before the fuses
+        # are looked up, so only DRIVE_LEVEL is fused
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': 'UNKNOWN', 'DRIVE_LEVEL': drive[1]}
 
     def get_unused_wire_fuses(self, pips: list[PipDesc]) -> list[CellFuseBits]:
         """ Return fuses that give unused wires of used logic cells a static source.
