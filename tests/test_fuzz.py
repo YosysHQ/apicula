@@ -189,6 +189,10 @@ PINNED = [
     # #534: X15Y0, in bank 0 with the harness clock input. The fuses equal the vendor's (bank VCCIO and the
     # bank's LVDS25 row); the unpacker reads the buffer as TLVDS_TBUF
     ('GW2A-18C', 'TLVDS_OBUF', {'IO_TYPE': 'LVDS25'}, ['C7', 'A7'], 'TLVDS-unpack', 'decode'),
+    # a bank whose differential buffers are all inputs: the bank tile gets the standard's IO_TYPE row
+    # and VCCIO as with outputs; the unpacker reads the buffers as IBUF
+    ('GW2A-18C', 'TLVDS_IBUF', {'IO_TYPE': 'LVDS25'}, ['P8', 'T8'], 'lvds-in-bank', 'decode'),
+    ('GW1N-9C', 'ELVDS_IBUF', {'IO_TYPE': 'LVDS25E'}, ['77', '76'], 'lvds-in-bank', 'decode'),
 ]
 
 

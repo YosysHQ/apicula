@@ -856,6 +856,8 @@ class BankDesc:
         # if have LVDS outputs when BANK_VCCIO must be >= this
         self.lvds_BANK_VCCIO = None
         self.lvds_io_type = None
+        # VCCIO of the LVDS standard of a bank whose differential buffers are all inputs
+        self.lvds_in_vccio = None
         # MIPI needs BANK_VCCIO to equal lvds_BANK_VCCIO, not merely reach it
         self.has_mipi = False
         self.attrs = {}
@@ -940,6 +942,14 @@ class BankDesc:
                 self.check_or_set_attr(bel, 'BANK_VCCIO')
                 self.has_outputs = True
         else: # LVDS
+            # differential inputs set the bank's IO_TYPE too (see get_attrs); their VCCIO is used
+            # by Device.get_input_bank_vccio
+            if 'IS_OUTPUT' not in bel.flags and 'IO_TYPE' in bel.cell.attrs and not bel.is_mipi():
+                io_type = bel.cell.attrs['IO_TYPE']
+                if not self.lvds_io_type:
+                    self.lvds_io_type = io_type
+                if not self.lvds_in_vccio:
+                    self.lvds_in_vccio = self.get_io_type_vccio(io_type, bel)
             if 'IS_OUTPUT' in bel.flags:
                 if 'IO_TYPE' not in bel.cell.attrs:
                     if bel.is_mipi:
@@ -1742,8 +1752,12 @@ class Device:
         # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03), inputs and outputs alike
         return "LVCMOS18"
 
-    def get_input_bank_vccio(self) -> str:
+    def get_input_bank_vccio(self, bank_desc: BankDesc) -> str:
         """ BANK_VCCIO of a bank with only inputs """
+        # differential inputs take their standard's VCCIO: 2.5 for TLVDS_IBUF LVDS25 on GW2A-18C
+        # and ELVDS_IBUF LVDS25E on GW1N-9C (vendor bitstreams, IDE 1.9.10.03)
+        if bank_desc.lvds_in_vccio:
+            return bank_desc.lvds_in_vccio
         # LVCMOS inputs don't set their bank's VCCIO (setBankVccIo @0x1efaf44, IDE 1.9.10.03);
         # the unset bank's VCCIO was measured as 1.2 (vendor pnr reports, IDE 1.9.10.03) on
         # GW1N-1, GW1NZ-1, GW1N-4, GW1NS-4, GW1N-9, GW1N-9C, GW2A-18 and GW2A-18C. setBankVccIo
@@ -1853,7 +1867,7 @@ class Device:
                     else:
                         # Input-only banks keep the IDE's default (1.2 V, get_input_bank_vccio),
                         # not the voltage of the default IO_TYPE.
-                        bank_desc.force_bank_vccio(self.get_input_bank_vccio())
+                        bank_desc.force_bank_vccio(self.get_input_bank_vccio(bank_desc))
                 # The IDE refuses such a bank too (CT1136) and moves the pins elsewhere.
                 if not bank_desc.has_lvds_outputs:
                     continue
@@ -5857,10 +5871,11 @@ class GW5A(Device):
         # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03): LVCMOS33 on every GW5A
         return "LVCMOS33"
 
-    def get_input_bank_vccio(self) -> str:
+    def get_input_bank_vccio(self, bank_desc: BankDesc) -> str:
         """ BANK_VCCIO of a bank with only inputs """
         # see Device.get_input_bank_vccio; measured as 3.3 on GW5A-25A, GW5AT-60B and
-        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03)
+        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03). A TLVDS_IBUF LVDS25 bank does not
+        # get 2.5 here (vendor bitstream, GW5A-25A pins J4/K4)
         return "3.3"
 
     def get_unused_io_attrvals(self, io_cfg: IoCfg, bank_desc: BankDesc) -> list[AttrVal]:
