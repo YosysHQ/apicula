@@ -856,6 +856,8 @@ class BankDesc:
         # if have LVDS outputs when BANK_VCCIO must be >= this
         self.lvds_BANK_VCCIO = None
         self.lvds_io_type = None
+        # VCCIO of the LVDS standard of a bank whose differential buffers are all inputs
+        self.lvds_in_vccio = None
         # MIPI needs BANK_VCCIO to equal lvds_BANK_VCCIO, not merely reach it
         self.has_mipi = False
         self.attrs = {}
@@ -940,6 +942,14 @@ class BankDesc:
                 self.check_or_set_attr(bel, 'BANK_VCCIO')
                 self.has_outputs = True
         else: # LVDS
+            # differential inputs set the bank's IO_TYPE too (see get_attrs); their VCCIO is used
+            # by Device.get_input_bank_vccio
+            if 'IS_OUTPUT' not in bel.flags and 'IO_TYPE' in bel.cell.attrs and not bel.is_mipi():
+                io_type = bel.cell.attrs['IO_TYPE']
+                if not self.lvds_io_type:
+                    self.lvds_io_type = io_type
+                if not self.lvds_in_vccio:
+                    self.lvds_in_vccio = self.get_io_type_vccio(io_type, bel)
             if 'IS_OUTPUT' in bel.flags:
                 if 'IO_TYPE' not in bel.cell.attrs:
                     if bel.is_mipi:
@@ -978,6 +988,21 @@ class BankDesc:
     # debug
     def __repr__(self):
         return f'|BankDesc| x:{self.x}, y:{self.y}, attrs:{self.attrs}, has_outputs:{self.has_outputs}, has_lvds_outputs:{self.has_lvds_outputs}, has_true_lvds_outputs:{self.has_true_lvds_outputs}, lvds_BANK_VCCIO:{self.lvds_BANK_VCCIO}, set_attr_bels:{self.set_attr_bels}, bels:{self.bels}'
+
+################################################################
+# ELVDS standards, by their IO_TYPE after Device.io_type_alias: the one DRIVE output.csv allows
+# (IDE/data/iotable/<device>/, the same on every GW1N and GW2A) and the DRIVE_LEVEL
+# NETLIST::Iobuf::setPioDriveLevel @0x1c3926e (IDE 1.9.10.03) maps it to by the standard's voltage.
+# bidir.csv lists only some of them; the others get no DRIVE as an IOBUF (vendor bitstreams).
+ELVDS_DRIVES = {'LVDS25E': ('8', '12'), 'RSDS_E': ('8', '12'), 'BLVDS_E': ('16', '24'),
+                'MLVDS_E': ('16', '24'), 'LVPECL33E': ('16', '16')}
+ELVDS_BIDIR = {'LVDS25E', 'RSDS_E', 'LVPECL33E'}
+
+def elvds_drive(io_type: str, bidir: bool) -> tuple[str, str] | None:
+    """ (DRIVE, DRIVE_LEVEL) the IDE gives an ELVDS output, None if it gives none """
+    if io_type not in ELVDS_DRIVES or (bidir and io_type not in ELVDS_BIDIR):
+        return None
+    return ELVDS_DRIVES[io_type]
 
 ################################################################
 class Device:
@@ -1742,8 +1767,12 @@ class Device:
         # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03), inputs and outputs alike
         return "LVCMOS18"
 
-    def get_input_bank_vccio(self) -> str:
+    def get_input_bank_vccio(self, bank_desc: BankDesc) -> str:
         """ BANK_VCCIO of a bank with only inputs """
+        # differential inputs take their standard's VCCIO: 2.5 for TLVDS_IBUF LVDS25 on GW2A-18C
+        # and ELVDS_IBUF LVDS25E on GW1N-9C (vendor bitstreams, IDE 1.9.10.03)
+        if bank_desc.lvds_in_vccio:
+            return bank_desc.lvds_in_vccio
         # LVCMOS inputs don't set their bank's VCCIO (setBankVccIo @0x1efaf44, IDE 1.9.10.03);
         # the unset bank's VCCIO was measured as 1.2 (vendor pnr reports, IDE 1.9.10.03) on
         # GW1N-1, GW1NZ-1, GW1N-4, GW1NS-4, GW1N-9, GW1N-9C, GW2A-18 and GW2A-18C. setBankVccIo
@@ -1754,6 +1783,10 @@ class Device:
     def get_default_elvds_io_type(self) -> str:
         """ Default IO_TYPE """
         return "LVDS25E"
+
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        return {}
 
     def get_default_tlvds_io_type(self) -> str:
         """ Default IO_TYPE """
@@ -1853,7 +1886,7 @@ class Device:
                     else:
                         # Input-only banks keep the IDE's default (1.2 V, get_input_bank_vccio),
                         # not the voltage of the default IO_TYPE.
-                        bank_desc.force_bank_vccio(self.get_input_bank_vccio())
+                        bank_desc.force_bank_vccio(self.get_input_bank_vccio(bank_desc))
                 # The IDE refuses such a bank too (CT1136) and moves the pins elsewhere.
                 if not bank_desc.has_lvds_outputs:
                     continue
@@ -2077,9 +2110,11 @@ class Device:
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio})
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type())
+        av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs,
+                                  force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio, **drive_attrs})
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -2090,9 +2125,10 @@ class Device:
     def process_ELVDS_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_tbuf_attrs)
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type())
+        av = self.set_io_attrvals(bel, self.default_elvds_tbuf_attrs, force_attrs = drive_attrs)
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -2104,9 +2140,10 @@ class Device:
     def process_ELVDS_IOBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
 
-        av = self.set_io_attrvals(bel, self.default_elvds_iobuf_attrs)
-        fuses = []
         io_type = bel.cell.attrs.get('IO_TYPE')
+        drive_attrs = self.get_elvds_drive_attrs(io_type or self.get_default_elvds_io_type(), bidir = True)
+        av = self.set_io_attrvals(bel, self.default_elvds_iobuf_attrs, force_attrs = drive_attrs)
+        fuses = []
         if io_type:
             self.chipdb.get_iob_attr_val(AttrVal("IO_TYPE", io_type), av)
         else:
@@ -4722,6 +4759,15 @@ class GW1N(Device):
                  ('PERSISTENT', 'OFF'), ('ODMUX', 'TRIMUX'), ('PADDI', 'PADDI'), ('OPENDRAIN', 'OFF'),
                  ('DRIVE_LEVEL', '8')]
 
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # fusegenMem::checkIobAttrSetting @0x307f790 (IDE 1.9.10.03) clears DRIVE before the fuses
+        # are looked up, so only DRIVE_LEVEL is fused
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': 'UNKNOWN', 'DRIVE_LEVEL': drive[1]}
+
     #==============================
     #========== PIPs
     #==============================
@@ -5016,6 +5062,14 @@ class GW1N_4(GW1N):
     #==============================
     #========== Misc
     #==============================
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # NETLIST::Design::swapPortAttrDriveAndDriveLevel @0x1c5b522 (IDE 1.9.10.03) keeps DRIVE on GW1N-4
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': drive[0]}
+
     def get_BUFG_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         """ Logic -> clock gate """
         return []
@@ -5056,6 +5110,15 @@ class GW1NS_4(GW1N):
     #==============================
     #========== Misc
     #==============================
+
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # NETLIST::Design::swapPortAttrDriveAndDriveLevel @0x1c5b522 (IDE 1.9.10.03) swaps DRIVE and
+        # DRIVE_LEVEL on GW1NS-4C, so DRIVE carries the level
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': drive[1]}
 
     def get_GW_JTAG_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
         av = set()
@@ -5316,6 +5379,15 @@ class GW2A(Device):
     _span_wire = re.compile(r"[NSEW][128]\d0$")
     _x_wire = re.compile(r"X0\d$")
     _lut_input = re.compile(r"[ABCD][0-5]$")
+
+    def get_elvds_drive_attrs(self, io_type: str, bidir: bool = False) -> dict[str, str]:
+        """ Drive attributes of an ELVDS output that replace the buffer's own """
+        # fusegenMem::checkIobAttrSetting @0x307f790 (IDE 1.9.10.03) clears DRIVE before the fuses
+        # are looked up, so only DRIVE_LEVEL is fused
+        drive = elvds_drive(io_type, bidir)
+        if not drive:
+            return {}
+        return {'DRIVE': 'UNKNOWN', 'DRIVE_LEVEL': drive[1]}
 
     def get_unused_wire_fuses(self, pips: list[PipDesc]) -> list[CellFuseBits]:
         """ Return fuses that give unused wires of used logic cells a static source.
@@ -5857,10 +5929,11 @@ class GW5A(Device):
         # NETLIST::Iobuf::initialPioAttribute @0x1c32ea8 (IDE 1.9.10.03): LVCMOS33 on every GW5A
         return "LVCMOS33"
 
-    def get_input_bank_vccio(self) -> str:
+    def get_input_bank_vccio(self, bank_desc: BankDesc) -> str:
         """ BANK_VCCIO of a bank with only inputs """
         # see Device.get_input_bank_vccio; measured as 3.3 on GW5A-25A, GW5AT-60B and
-        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03)
+        # GW5AST-138C (vendor pnr reports, IDE 1.9.10.03). A TLVDS_IBUF LVDS25 bank does not
+        # get 2.5 here (vendor bitstream, GW5A-25A pins J4/K4)
         return "3.3"
 
     def get_unused_io_attrvals(self, io_cfg: IoCfg, bank_desc: BankDesc) -> list[AttrVal]:
