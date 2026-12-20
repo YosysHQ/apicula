@@ -21,8 +21,8 @@ DEVICES = ('GW1N-9C', 'GW2A-18C', 'GW5A-25A')
 
 # kind of failure (roundtrip.classify) -> its issue
 KNOWN = {
-    'unpack-gap': '#585: gowin_unpack leaves nets undriven (clock aliases, long wires, empty tiles, '
-                  'alone-node fuses)',
+    'unpack-gap': '#585: gowin_unpack leaves nets undriven (clock aliases, long wires, '
+                  'empty tiles)',
     'lost-iob-reg': '#668: a register nextpnr packs into I/O logic (ireg/oreg/ioreg_in_iob) is not in '
                     'the bitstream',
     'iobuf-elvds': '#672: gowin_unpack reads a plain buffer on either pad of a GW1N-9C top-row tile as an '
