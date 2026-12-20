@@ -72,7 +72,7 @@ NAMED_GAPS = {'long wire': re.compile(r'LT\d\d|LBO\d|LB\d\d'),
 # the kind of failure (classify()) of each class of undriven wire (gaps()):
 # #585's four, and one GW5A-25A shows
 GAP_KIND = {'long wire': 'unpack-gap', 'clock': 'unpack-gap', 'empty tile': 'unpack-gap',
-            'alone-node': 'unpack-gap', 'node alias': 'node-alias'}
+            'node alias': 'node-alias'}
 DEFINE = re.compile(r'^`define (\w+) (\w+)$', re.M)
 
 
@@ -595,7 +595,7 @@ def gaps(device, workdir, module, tiles, extra=()):
     drives: a net whose source pip is lost but that feeds LT02 through a
     decoded pip is not a long-wire gap.
     - #585's: long wires and the clock network go by name (NAMED_GAPS),
-      empty tiles and alone-node fuses by the bitstream (undecoded()).
+      empty tiles by the bitstream (undecoded()).
     - 'node alias': gowin_unpack writes the wires of a Himbaechel node as
       `define aliases of one root wire, but names the alias without the
       backtick in cell ports. Yosys then makes the alias a net of its own,
@@ -622,11 +622,12 @@ def gaps(device, workdir, module, tiles, extra=()):
 
 
 def undecoded(db, tiles, wire):
-    """'empty tile' or 'alone-node' if the bitstream selects one source for
+    """'empty tile' if the bitstream selects one source for
     `wire` in the tile it starts in, by gowin_pack's rule (the pip's fuses
     plus the alone-node fuses of the sources not taken, get_alonenode_fuses),
-    but gowin_unpack does not: it skips tiles with no fuse set, and matches
-    the pip fuses alone (#585)."""
+    but gowin_unpack does not: it skips tiles with no fuse set (#585).
+    Alone-node fuses are decoded, so a gap in a tile with fuses is no known
+    class."""
     m = TILE_WIRE.fullmatch(wire)
     row, col = int(m[1]), int(m[2])
     tile, td = tiles[row - 1, col - 1], db[row - 1, col - 1]
@@ -639,7 +640,7 @@ def undecoded(db, tiles, wire):
         want = [set(bits).union(*(f for s, f in alone if src not in s)) for src, bits in srcs.items()]
         used = {(r, c) for r, c in set().union(*want) if tile[r][c]}
         if sum(w == used for w in want) == 1:
-            return 'empty tile' if empty else 'alone-node'
+            return 'empty tile' if empty else None
     return None
 
 

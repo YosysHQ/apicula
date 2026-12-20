@@ -682,6 +682,28 @@ def parse_tile_(db, row, col, tile, bm=None, default=True, noiostd = True):
             if bits == used_bits and (default or bits):
                 pips[dest] = src
 
+    # gowin_pack also sets the alonenode fuses of the sources it did not pick
+    # (get_alonenode_fuses), so such a pip doesn't match exactly above.
+    # Apply the same rule to the destinations left over, if only one source fits.
+    for dest, alone in tiledata.alonenode.items():
+        if dest in pips or dest not in tiledata.pips or not alone:
+            continue
+        srcs = tiledata.pips[dest]
+        pip_bits = set().union(*srcs.values(), *(bits for _, bits in alone))
+        used_bits = {(row, col)
+                     for row, col in pip_bits
+                     if tile[row][col] == 1}
+        hits = []
+        for src, bits in srcs.items():
+            want = set(bits)
+            for alone_srcs, alone_bits in alone:
+                if src not in alone_srcs:
+                    want |= alone_bits
+            if want and want == used_bits:
+                hits.append(src)
+        if len(hits) == 1:
+            pips[dest] = hits[0]
+
     for dest, srcs in tiledata.clock_pips.items():
         pip_bits = set().union(*srcs.values())
         used_bits = {(row, col)
