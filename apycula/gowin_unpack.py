@@ -1504,6 +1504,26 @@ def main():
         ram16_remove_bels(bels)
         tile2verilog(row, col, bels, pips, clock_pips, mod, cst, db)
 
+    # All-zero tiles have no cells, but their default pips (empty fuse set,
+    # e.g. E270 <- VCC) are live. Add the ones that drive a wire in use.
+    defaults = {}
+    for idx, t in chipdb.tile_bitmap(db, bitmap, empty = True).items():
+        if idx in bm or idx in db.bank_tiles.values():
+            continue
+        row, col = idx
+        _, pips, clock_pips = parse_tile_(db, row, col, t, bm, noiostd = False)
+        for dest, src in chain(pips.items(), clock_pips.items()):
+            destg = chipdb.wire2global(row + 1, col + 1, db, dest)
+            defaults[destg] = chipdb.wire2global(row + 1, col + 1, db, src)
+    used = [w for w in mod.wires if w in defaults]
+    while used:
+        dest = used.pop()
+        src = defaults.pop(dest, None)
+        if src is not None:
+            mod.wires.update({dest, src})
+            mod.assigns.append((dest, src))
+            used.append(src)
+
     fix_plls(db, mod)
     check_alu_c(mod)
 

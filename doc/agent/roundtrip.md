@@ -79,10 +79,11 @@ into #585's four classes and one of #685's:
 - long wires and the clock network, by name (`LT`/`LBO`/`LB`; `SPINE`, `GT`,
   `GB`, `GBO`): unpack decodes the tap onto a long wire (`LT<-A6`) but not its
   run (`LT->LB`), and none of the clock network;
-- empty tiles and alone-node fuses, by the bitstream (`undecoded()`): the
-  tile the wire starts in selects exactly one source by `gowin_pack`'s rule
-  (the pip's fuses plus the alone-node fuses of the sources not taken), but
-  unpack's rule (pip fuses alone, tiles with a fuse set) selects none;
+- alone-node fuses, by the bitstream (`undecoded()`): the tile the wire
+  starts in selects exactly one source by `gowin_pack`'s rule (the pip's
+  fuses plus the alone-node fuses of the sources not taken), but unpack's
+  rule (pip fuses alone) selects none. Empty tiles are decoded: a wire
+  left undriven in one is no known class;
 - node aliases (#685): unpack writes a node's wires as `` `define `` aliases
   of one root wire, but names an alias in a cell port without the backtick,
   so Yosys makes it a net of its own. On GW5A-25A every IOBB port is one. The
