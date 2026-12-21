@@ -1213,7 +1213,7 @@ class Device:
         return bank
 
     def is_clock_pip(self, tiledata: Tile, src: str, dest: str) -> bool:
-        return dest in self.chipdb.get_clock_pips(tiledata)
+        return src in self.chipdb.get_clock_pips(tiledata).get(dest, {})
 
     def is_hclk_pip(self, x: int, y: int, src: str, dest: str) -> bool:
         hclk_pips = self.chipdb.get_hclk_pips_by_xy(x, y)
