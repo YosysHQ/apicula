@@ -1273,7 +1273,7 @@ class Device:
             print('inter_hclk', x, y, src, dest)
             raise Exception("HCLK")
         elif dest.startswith('HCLK_TO_IHCLK'):
-            print(f"Add IHCLK {sec}->{dest}")
+            print(f"Add IHCLK {src}->{dest}")
             raise Exception("HCLK")
         return []
 
