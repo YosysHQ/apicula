@@ -189,6 +189,18 @@ PINNED = [
     # #534: X15Y0, in bank 0 with the harness clock input. The fuses equal the vendor's (bank VCCIO and the
     # bank's LVDS25 row); the unpacker reads the buffer as TLVDS_TBUF
     ('GW2A-18C', 'TLVDS_OBUF', {'IO_TYPE': 'LVDS25'}, ['C7', 'A7'], 'TLVDS-unpack', 'decode'),
+    # a bank whose differential buffers are all inputs: the bank tile gets the standard's IO_TYPE row
+    # and VCCIO as with outputs; the unpacker reads the buffers as IBUF
+    ('GW2A-18C', 'TLVDS_IBUF', {'IO_TYPE': 'LVDS25'}, ['P8', 'T8'], 'lvds-in-bank', 'decode'),
+    ('GW1N-9C', 'ELVDS_IBUF', {'IO_TYPE': 'LVDS25E'}, ['77', '76'], 'lvds-in-bank', 'decode'),
+    # ELVDS outputs: the IDE fuses DRIVE_LEVEL (12 for LVDS25E, 24 for BLVDS25E, 16 for LVPECL33E), not DRIVE;
+    # the unpacker reads the buffers as IOBUF
+    ('GW1N-9C', 'ELVDS_OBUF', {'IO_TYPE': 'LVDS25E', 'PULL_MODE': 'NONE', 'DRIVE': '8'}, ['77', '76'],
+     'elvds-drive', 'decode'),
+    ('GW1N-9C', 'ELVDS_TBUF', {'IO_TYPE': 'BLVDS25E', 'PULL_MODE': 'NONE'}, ['77', '76'], 'elvds-drive', 'decode'),
+    ('GW2A-18C', 'ELVDS_OBUF', {'IO_TYPE': 'LVDS25E', 'PULL_MODE': 'NONE', 'DRIVE': '8'}, ['D5', 'C5'],
+     'elvds-drive', 'decode'),
+    ('GW2A-18C', 'ELVDS_OBUF', {'IO_TYPE': 'LVPECL33E', 'PULL_MODE': 'NONE'}, ['D5', 'C5'], 'elvds-drive', 'decode'),
 ]
 
 

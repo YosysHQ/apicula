@@ -108,7 +108,8 @@ tangnano20k: \
 	femto-riscv-15-tangnano20k.fs femto-riscv-16-tangnano20k.fs femto-riscv-18-tangnano20k.fs \
 	femto-riscv-18-test-tangnano20k.fs \
 	ioregs-tangnano20k.fs \
-	$(HIL_BATCHES_tangnano20k:%=hil-%-tangnano20k.fs)
+	$(HIL_BATCHES_tangnano20k:%=hil-%-tangnano20k.fs) \
+	hil-lvds-loop-tangnano20k.fs lvds-loop-tx-tangnano9k.fs
 
 primer20k: \
 	blinky-primer20k.fs shift-primer20k.fs blinky-tbuf-primer20k.fs blinky-oddr-primer20k.fs \
@@ -385,8 +386,29 @@ hil-%-tangnano20k: hil-%-tangnano20k.fs
 hil-femto-riscv-18-test-tangnano20k: femto-riscv-18-test-tangnano20k.fs
 	$(call hil_femto,tangnano20k,0200)
 
+# lvds-loop: the Tang Nano 9K sends LVDS over an HDMI cable to the Tang Nano 20K
+# (hil/lvds-loop-tx.v, hil/lvds-loop-rx.v). It runs in the 20K's job, which also
+# builds the 9K's bitstream; when the 9K is missing or does not load, it fails.
+lvds-loop-tx-tangnano9k-synth.json: hil/lvds-loop-tx.v DVI/pll480.v
+	$(YOSYS) -p "read_verilog $^; synth_gowin -json $@ ${YOSYS_FLAGS}"
+
+hil-lvds-loop-tangnano20k-synth.json: hil/lvds-loop-rx.v emitter_uart.v
+	$(YOSYS) -p "read_verilog $^; synth_gowin -json $@ -family gw2a ${YOSYS_FLAGS}"
+
+# the boards' job artifacts hold only the bitstreams
+.SECONDARY: lvds-loop-tx-tangnano9k-synth.json hil-lvds-loop-tangnano20k-synth.json
+
+# The 9K must start transmitting while the 20K holds the receiver: started while
+# the 20K ran another design, the transmitter gave no eye at the receiver on
+# the rig. So the 20K is loaded first, then the 9K, then the 20K is checked.
+hil-lvds-loop-tangnano20k: hil-lvds-loop-tangnano20k.fs lvds-loop-tx-tangnano9k.fs
+	openFPGALoader -c dirtyJtag --usb-serial-num 0200 -b tangnano20k hil-lvds-loop-tangnano20k.fs
+	openFPGALoader -c dirtyJtag --usb-serial-num 000054f5634c -b tangnano9k lvds-loop-tx-tangnano9k.fs
+	$(call hil_check,lvds-loop,tangnano20k,0200)
+
 .PHONY: hil-tangnano20k
-hil-tangnano20k: $(HIL_BATCHES_tangnano20k:%=hil-%-tangnano20k) hil-femto-riscv-18-test-tangnano20k
+hil-tangnano20k: $(HIL_BATCHES_tangnano20k:%=hil-%-tangnano20k) hil-femto-riscv-18-test-tangnano20k \
+	hil-lvds-loop-tangnano20k
 
 # --- primer25k (GW5A-25A) ---
 hil-%-primer25k: hil-%-primer25k.fs
