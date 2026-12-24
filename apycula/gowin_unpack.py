@@ -1434,8 +1434,9 @@ def main():
         display(args.png, bitmap)
 
     # make wire aliases from Himbaechel nodes
+    # (row, col and name break ties, so the root doesn't depend on set order)
     def by_name_len(el):
-        return len(el[2])
+        return (len(el[2]), el[0], el[1], el[2])
 
     for node_desc in db.nodes.values():
         root_wire = None
