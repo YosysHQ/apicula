@@ -1981,6 +1981,9 @@ class Device:
         if io_diff_cfg.positive != (bel.cell.parms.get('DIFF') == 'P'):
             raise Exception(f"X{bel.x}Y{bel.y}/IOB{bel.idx_str} ({bel.cell.name}) cannot be placed - pin P must be IOBA, pin N must be IOBB")
 
+    def check_elvds_output_pullmode(self, bel: IoBelDesc):
+        pass
+
     def check_tlvds_placement(self, bel: IoBelDesc):
         """ Check Emulation vs True LVDS, postive vs negative pins etc """
         io_diff_cfg = self.chipdb.get_io_diff_cfg(bel.x, bel.y, bel.idx_str)
@@ -2076,6 +2079,7 @@ class Device:
 
     def process_ELVDS_OBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
+        self.check_elvds_output_pullmode(bel)
 
         av = self.set_io_attrvals(bel, self.default_elvds_obuf_attrs, force_attrs = {'DRIVE': '8', 'BANK_VCCIO': bank_desc.bank_vccio})
         fuses = []
@@ -2089,6 +2093,7 @@ class Device:
 
     def process_ELVDS_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_elvds_placement(bel)
+        self.check_elvds_output_pullmode(bel)
 
         av = self.set_io_attrvals(bel, self.default_elvds_tbuf_attrs)
         fuses = []
@@ -4703,6 +4708,8 @@ class Device:
 ################################################################
 class GW1N(Device):
     """ GW1N series """
+    # the IDE's default PULL_MODE for ELVDS_IOBUF (device .ini, bidir section)
+    elvds_iobuf_pullmode = 'UP'
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         super().__init__(cli_args, pnr)
         # IO
@@ -4721,6 +4728,7 @@ class GW1N(Device):
                  ('SINGLERESISTOR', 'OFF'), ('LVDS_OUT', 'OFF'), ('DDR_DYNTERM', 'NA'),
                  ('PERSISTENT', 'OFF'), ('ODMUX', 'TRIMUX'), ('PADDI', 'PADDI'), ('OPENDRAIN', 'OFF'),
                  ('DRIVE_LEVEL', '8')]
+        self.default_elvds_iobuf_attrs = [('PULLMODE', self.elvds_iobuf_pullmode)] + self.default_elvds_iobuf_attrs
 
     #==============================
     #========== PIPs
@@ -4737,6 +4745,12 @@ class GW1N(Device):
     #==============================
     #========== IO
     #==============================
+    def check_elvds_output_pullmode(self, bel: IoBelDesc):
+        pullmode = bel.cell.attrs.get('PULLMODE')
+        if pullmode and pullmode != 'NONE':
+            raise Exception(f"{bel.cell.typ} ({bel.cell.name}) has PULL_MODE={pullmode}; "
+                            "the vendor accepts only PULL_MODE=NONE on ELVDS outputs")
+
     def get_default_pull_strength(self) -> str:
         return 'UNKNOWN'
 
@@ -5050,6 +5064,7 @@ class GW1N_4(GW1N):
 ################################################################
 class GW1NS_4(GW1N):
     """ GW1NSR-4C chip. Tangnano4k board """
+    elvds_iobuf_pullmode = 'NONE'
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         super().__init__(cli_args, pnr)
 
@@ -5071,6 +5086,9 @@ class GW1NS_4(GW1N):
     #==============================
     #========== IO
     #==============================
+    def check_elvds_output_pullmode(self, bel: IoBelDesc):
+        pass
+
     def process_TLVDS_TBUF(self, bank_desc: BankDesc, bel: IoBelDesc) -> list[CellFuseBits]:
         self.check_tlvds_placement(bel)
 
@@ -5309,6 +5327,7 @@ class GW2A(Device):
     """ GW2A series """
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         super().__init__(cli_args, pnr)
+        self.default_elvds_iobuf_attrs = [('PULLMODE', 'UP')] + self.default_elvds_iobuf_attrs
 
     #==============================
     #========== PIPs
@@ -5393,6 +5412,12 @@ class GW2A(Device):
     #==============================
     #========== IO
     #==============================
+    def check_elvds_output_pullmode(self, bel: IoBelDesc):
+        pullmode = bel.cell.attrs.get('PULLMODE')
+        if pullmode and pullmode != 'NONE':
+            raise Exception(f"{bel.cell.typ} ({bel.cell.name}) has PULL_MODE={pullmode}; "
+                            "the vendor accepts only PULL_MODE=NONE on ELVDS outputs")
+
     def get_default_pull_strength(self) -> str:
         return 'UNKNOWN'
 

@@ -189,6 +189,19 @@ PINNED = [
     # #534: X15Y0, in bank 0 with the harness clock input. The fuses equal the vendor's (bank VCCIO and the
     # bank's LVDS25 row); the unpacker reads the buffer as TLVDS_TBUF
     ('GW2A-18C', 'TLVDS_OBUF', {'IO_TYPE': 'LVDS25'}, ['C7', 'A7'], 'TLVDS-unpack', 'decode'),
+    # ELVDS PULL_MODE on GW1N/GW2A: IOBUF defaults to UP and honours NONE/DOWN/KEEPER; OBUF/TBUF reject != NONE (CT1108)
+    ('GW1N-9C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D'}, ['77', '76'], 'elvds-pullmode', 'ok'),
+    ('GW1N-9C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'NONE'}, ['77', '76'], 'elvds-pullmode', 'ok'),
+    ('GW1N-9C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'DOWN'}, ['77', '76'], 'elvds-pullmode', 'ok'),
+    ('GW1N-9C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'KEEPER'}, ['77', '76'], 'elvds-pullmode', 'ok'),
+    ('GW1N-9C', 'ELVDS_OBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'UP'}, ['77', '76'], 'elvds-pullmode', 'rejected'),
+    ('GW1N-9C', 'ELVDS_TBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'DOWN'}, ['77', '76'], 'elvds-pullmode', 'rejected'),
+    ('GW2A-18C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D'}, ['C3', 'C2'], 'elvds-pullmode', 'ok'),
+    ('GW2A-18C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'NONE'}, ['C3', 'C2'], 'elvds-pullmode', 'ok'),
+    ('GW2A-18C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'DOWN'}, ['C3', 'C2'], 'elvds-pullmode', 'ok'),
+    ('GW2A-18C', 'ELVDS_IOBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'KEEPER'}, ['C3', 'C2'], 'elvds-pullmode', 'ok'),
+    ('GW2A-18C', 'ELVDS_OBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'UP'}, ['C3', 'C2'], 'elvds-pullmode', 'rejected'),
+    ('GW2A-18C', 'ELVDS_TBUF', {'IO_TYPE': 'LVCMOS33D', 'PULL_MODE': 'DOWN'}, ['C3', 'C2'], 'elvds-pullmode', 'rejected'),
 ]
 
 
