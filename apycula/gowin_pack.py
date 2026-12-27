@@ -1213,7 +1213,7 @@ class Device:
         return bank
 
     def is_clock_pip(self, tiledata: Tile, src: str, dest: str) -> bool:
-        return dest in self.chipdb.get_clock_pips(tiledata)
+        return src in self.chipdb.get_clock_pips(tiledata).get(dest, {})
 
     def is_hclk_pip(self, x: int, y: int, src: str, dest: str) -> bool:
         hclk_pips = self.chipdb.get_hclk_pips_by_xy(x, y)
@@ -1277,6 +1277,16 @@ class Device:
             raise Exception("HCLK")
         return []
 
+    def is_spine(self, tiledata: Tile, dest: str) -> bool:
+        """ A long-wire spine is a sink with both general and clock pips. Its
+        clock pip fuses disconnect it from that source (doc/longwires.md). """
+        return dest in self.chipdb.get_pips(tiledata) and dest in self.chipdb.get_clock_pips(tiledata)
+
+    def get_spine_fuses(self, tiledata: Tile, src: str, dest: str) -> set[Coord]:
+        """ Return the fuses that disconnect a spine from the clock sources other than src """
+        clock_srcs = self.chipdb.get_clock_pips(tiledata)[dest]
+        return set().union(*(bits for clock_src, bits in clock_srcs.items() if clock_src != src))
+
     def get_alonenode_fuses(self, tiledata: Tile, src: str, dest: str) -> set[Coord]:
         """ Return fuses if pip's dest is not connected to srcs listen in the alonenode table """
         fuses = set()
@@ -1299,12 +1309,17 @@ class Device:
             if self.is_hclk_pip(pip.x, pip.y, pip.src, pip.dest):
                 fuses += self.get_all_hclk_pip_fuses(pip.x, pip.y, pip.src, pip.dest)
             elif self.is_clock_pip(tiledata, pip.src, pip.dest):
-                bits = self.get_simple_clock_pip_fuses(tiledata, pip.src, pip.dest)
+                if self.is_spine(tiledata, pip.dest):
+                    bits = self.get_spine_fuses(tiledata, pip.src, pip.dest)
+                else:
+                    bits = self.get_simple_clock_pip_fuses(tiledata, pip.src, pip.dest)
                 if bits:
                     fuses.append(CellFuseBits(pip.x, pip.y, bits))
             else:
                 bits = self.get_simple_pip_fuses(tiledata, pip.src, pip.dest)
                 bits |= self.get_alonenode_fuses(tiledata, pip.src, pip.dest)
+                if self.is_spine(tiledata, pip.dest):
+                    bits |= self.get_spine_fuses(tiledata, pip.src, pip.dest)
                 if bits:
                     fuses.append(CellFuseBits(pip.x, pip.y, bits))
         return fuses
