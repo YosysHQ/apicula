@@ -4853,6 +4853,9 @@ class GW1N_1(GW1N):
     def __init__(self, cli_args: CliArgs, pnr: Netlist):
         super().__init__(cli_args, pnr)
 
+    def get_GW_JTAG_fuses(self, bel: BelDesc) -> list[CellFuseBits]:
+        return GW1NS_4.get_GW_JTAG_fuses(self, bel)
+
     #==============================
     #========== Oscillators
     #==============================
