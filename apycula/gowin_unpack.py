@@ -338,7 +338,7 @@ def get_pll_A(db, row, col, typ):
 
 _iologic_mode = {
         'MODDRX2':  'OSER4',  'ODDRX2': 'OSER4',
-        'MODDRX21': 'OSER4',  'ODDRX2': 'OSER4',
+        'MODDRX21': 'OSER4',
         'MODDRX4':  'OSER8',  'ODDRX4': 'OSER8',
         'MODDRX5':  'OSER10', 'ODDRX5': 'OSER10',
         # VIDEORX and VIDEOTX share one value; iologic_num2val names it VIDEOTX
