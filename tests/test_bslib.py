@@ -50,5 +50,74 @@ class FsMetadataCommentTests(unittest.TestCase):
         self.assertIn(bytearray(b'\x0a\x00\x00\x00\x00\x00\x6e\x38'), ftr_out)
 
 
+class FrameCrcTests(unittest.TestCase):
+    def _read_stream(self, commands):
+        with tempfile.TemporaryDirectory() as tmp:
+            fs = os.path.join(tmp, 'test.fs')
+            with open(fs, 'w') as f:
+                for command in commands:
+                    f.write(''.join(f'{byte:08b}' for byte in bytes.fromhex(command)) + '\n')
+            return read_bitstream(fs)
+
+    def test_vendor_no_crc_frame_layout(self):
+        # Synthetic payload in the Gowin 1.9.10.03 GW1N-9C layout
+        # measured in #727: 355 payload bytes and six FF trailer bytes.
+        commands = [
+            'ff' * 20, 'ffff', 'a5c3',
+            '860000001100481b',
+            '9000000000000000',
+            'bb000002',
+            'a6' * 355 + 'ff' * 6,
+            '59' * 355 + 'ff' * 6,
+            '8a00000000000000',
+            '88000000',
+        ]
+        bitmap, hdr, ftr, slots = self._read_stream(commands)
+
+        # Four leading pad bits are discarded and each row is reversed.
+        self.assertEqual([list(row) for row in bitmap], [
+            [0, 1, 1, 0, 0, 1, 0, 1] * 354 + [0, 1, 1, 0],
+            [1, 0, 0, 1, 1, 0, 1, 0] * 354 + [1, 0, 0, 1],
+        ])
+        self.assertEqual(hdr[-1], bytes.fromhex('bb000002'))
+        self.assertEqual(ftr[0], bytes.fromhex('8a00000000000000'))
+        self.assertEqual(slots, {})
+
+    def test_write_rejects_no_crc_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fs = os.path.join(tmp, 'unsupported.fs')
+            hdr = [bytearray.fromhex('bb000001')]
+            ftr = [bytearray.fromhex('88000000')]
+            with self.assertRaisesRegex(ValueError, 'frame CRCs disabled'):
+                write_bitstream(fs, [[0] * 8], hdr, ftr, compress=False, extra_slots=None)
+            self.assertFalse(os.path.exists(fs))
+
+    def test_flagged_footer_commands_remain_footer(self):
+        bitmap, _, ftr, _ = self._read_stream([
+            'ff' * 20, 'ffff', 'a5c3',
+            '860000001100481b',
+            'bb000001',
+            'a6' * 355 + 'ff' * 6,
+            'bb000001',
+            '8600000001020304',
+            '88000000',
+        ])
+        self.assertEqual(len(bitmap), 1)
+        self.assertEqual([row[0] for row in ftr], [0xbb, 0x86, 0x88])
+
+    def test_compressed_no_crc_frame(self):
+        # Commands 0x90 and 0xd1 still select compression and its run keys.
+        bitmap, _, _, _ = self._read_stream([
+            'ff' * 20, 'ffff', 'a5c3',
+            '860000001100481b',
+            '9000000000002000',
+            'd100000000a50000',
+            'bb000001',
+            'ff' * 6 + 'a596' + 'ff' * 6,
+            '88000000',
+        ])
+        self.assertEqual(list(bitmap[0]), [0, 1, 1, 0, 1, 0, 0, 1] + [0] * 64 + [1] * 4)
+
+
 if __name__ == '__main__':
     unittest.main()
