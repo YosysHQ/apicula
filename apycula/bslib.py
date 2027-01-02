@@ -14,9 +14,9 @@ def bytearr(frame):
     "array of all bytes of the frame"
     return bytearray([int(n, base=2) for n in chunks(frame.strip(), 8)])
 
-def bitarr(frame, pad):
+def bitarr(frame, pad, trailer_bits=64):
     "Array of *content* bits"
-    data = frame.strip()[pad:-64]
+    data = frame.strip()[pad:-trailer_bits or None]
     return [int(n, base=2) for n in data]
 
 def read_bitstream_version(fname):
@@ -54,12 +54,14 @@ def read_bitstream(fname):
                 continue
             ba = bytearr(line)
             if not frames:
+                # Bit 7 marks commands in streams generated without frame CRCs.
+                command = ba[0] & 0x7f
                 if is_hdr:
                     #print("header:", ba)
                     hdr.append(ba)
-                    if ba[0] == 0x10 and (int.from_bytes(ba, 'big') & (1 << 13)):
+                    if command == 0x10 and (int.from_bytes(ba, 'big') & (1 << 13)):
                         compressed = True
-                    if ba[0] == 0x51:
+                    if command == 0x51:
                         compress_keys[f'{ba[5]:08b}'] = 8
                         if ba[6]:
                             compress_keys[f'{ba[6]:08b}'] = 4
@@ -89,11 +91,16 @@ def read_bitstream(fname):
                 if not preamble and ba[0] != 0xd2: # SPI address
                     #print("spi address", ba)
                     crcdat.extend(ba)
-                if not preamble and ba[0] == 0x3b: # frame count
+                if is_hdr and not preamble and command == 0x3b: # frame count
+                    has_frame_crc = not (ba[0] & 0x80)
+                    trailer_bits = 64 if has_frame_crc else 48
                     frames = int.from_bytes(ba[2:], 'big')
                     #print(f"frames:{frames}");
                     is_hdr = False
-                if not preamble and ba[0] == 0x06: # device ID
+                if is_hdr and not preamble and command == 0x06: # device ID
+                    # Keep the original command byte in hdr.
+                    ba = ba.copy()
+                    ba[0] = command
                     if ba == b'\x06\x00\x00\x00\x11\x00\x58\x1b':     # GW1N-9
                         padding = 4
                         compress_padding = 44 # <-- when using compression, the width of one row in bits must be a multiple of 64
@@ -134,7 +141,7 @@ def read_bitstream(fname):
                         raise ValueError("Unsupported device", ba)
                 preamble = max(0, preamble-1)
                 continue
-            if is5ASeries == False:
+            if has_frame_crc and not is5ASeries:
                 crcdat.extend(ba[:-8])
                 crc1 = (ba[-7] << 8) + ba[-8]
                 crc2 = calc(crcdat)
@@ -146,18 +153,19 @@ def read_bitstream(fname):
 
                 crcdat = ba[-6:]
             if compressed:
+                line = line.strip()
                 uncompressed_line = ''
-                for byte_str in chunks(line[:-64], 8):
+                for byte_str in chunks(line[:-trailer_bits], 8):
                     if byte_str in compress_keys:
                         for _ in range(compress_keys[byte_str]):
                             uncompressed_line += "00000000"
                     else:
                         uncompressed_line += byte_str
 
-                uncompressed_line += line[-64:]
-                bitmap.append(bitarr(uncompressed_line, compress_padding))
+                uncompressed_line += line[-trailer_bits:]
+                bitmap.append(bitarr(uncompressed_line, compress_padding, trailer_bits))
             else:
-                bitmap.append(bitarr(line, padding))
+                bitmap.append(bitarr(line, padding, trailer_bits))
 
             frames = max(0, frames-1)
             c = c + 1
@@ -343,6 +351,9 @@ def write_bitstream_with_bsram_init(fname, bs, hdr, ftr, compress, extra_slots, 
     write_bitstream(fname, new_bs, new_hdr, ftr, compress, extra_slots)
 
 def write_bitstream(fname, bs, hdr, ftr, compress, extra_slots, gw5a_bsram_init_map = None, gw5a_bsrams = None, is_gw5a_138 = False):
+    if hdr[-1][0] == 0xbb:
+        raise ValueError("Writing bitstreams with frame CRCs disabled is not supported")
+
     bs = bitmatrix.fliplr(bs)
     hdr[-1][2:] = int(bitmatrix.shape(bs)[0]).to_bytes(2, 'big')
 
