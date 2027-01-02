@@ -56,9 +56,9 @@ always @* begin
             q_next[7:0] =  q_m[8] ? q_m[7:0] : ~q_m[7:0];
 
             if (~q_m[8]) begin
-                cnt_next = cnt + $signed({{4{N0_qm[3]}}, N0_qm}) - $signed({{4{N1_qm[3]}},N1_qm});
+                cnt_next = cnt + $signed({4'b0, N0_qm}) - $signed({4'b0, N1_qm});
             end else begin
-                cnt_next = cnt + $signed({{4{N1_qm[3]}}, N1_qm}) - $signed({{4{N0_qm[3]}}, N0_qm});
+                cnt_next = cnt + $signed({4'b0, N1_qm}) - $signed({4'b0, N0_qm});
             end
 
         end else begin
@@ -68,17 +68,17 @@ always @* begin
                 q_next[9]   = 1'b1;
                 q_next[8]   = q_m[8];
                 q_next[7:0] = ~q_m[7:0];
-                cnt_next    = cnt + ($signed( {8{q_m  [8]}}) << 1)   +
-                                     $signed({{4{N0_qm[3]}}, N0_qm}) -
-                                     $signed({{4{N1_qm[3]}}, N1_qm});
+                cnt_next    = cnt + $signed({6'b0,  q_m[8], 1'b0}) +
+                                     $signed({4'b0, N0_qm}) -
+                                     $signed({4'b0, N1_qm});
 
             end else begin
                 q_next[9]   = 1'b0;
                 q_next[8]   = q_m[8];
                 q_next[7:0] = q_m[7:0];
-                cnt_next    = cnt - ($signed( {8{~q_m [8]}}) << 1)   +
-                                     $signed({{4{N1_qm[3]}}, N1_qm}) -
-                                     $signed({{4{N0_qm[3]}}, N0_qm});
+                cnt_next    = cnt - $signed({6'b0, ~q_m[8], 1'b0}) +
+                                     $signed({4'b0, N1_qm}) -
+                                     $signed({4'b0, N0_qm});
             end
         end
 
